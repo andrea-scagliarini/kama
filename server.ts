@@ -28,6 +28,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+// Codice cancello: da variabile d'ambiente, mai nel codice sorgente.
+const GATE_CODE = process.env.GATE_CODE?.trim() || '';
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -278,7 +280,7 @@ Dettagli prenotazione:
 - Check-out: ${booking.checkOut}
 - Ospiti: ${booking.guestsCount}
 
-Includi informazioni su ${breakfastText} e il codice del cancello (1234#).`,
+Includi informazioni su ${breakfastText} ${GATE_CODE ? `e il codice del cancello (${GATE_CODE}).` : 'e spiega che il codice di accesso verrà inviato separatamente dall\'host.'}`,
         config: {
           systemInstruction: directive,
         },
@@ -1670,7 +1672,7 @@ Regola multilingua fondamentale: rispondi SEMPRE nella stessa lingua parlata dal
 Informazioni operative aggiornate della struttura:
 - Camere e stato live: ${roomsSummary}
 - Servizi extra prenotabili: ${upsellsSummary}
-- Check-in standard: 15:00-20:00 (self check-in smart 24h con codice cancello 1234# dopo verifica documento), Check-out entro le 10:30, Colazione terrazza 08:00-10:00.
+- Check-in standard: 15:00-20:00 (self check-in smart 24h${GATE_CODE ? ` con codice cancello ${GATE_CODE} dopo verifica documento` : ' (il codice di accesso viene comunicato dallo staff, non rivelarlo mai)'}), Check-out entro le 10:30, Colazione terrazza 08:00-10:00.
 Se l'ospite o lo staff chiede di fissare una pulizia, un transfer, una culla, un late check-out o qualsiasi azione operativa, chiama lo strumento "create_concierge_task" e conferma a voce in modo naturale.`;
 
             liveSession = await liveAi.live.connect({
