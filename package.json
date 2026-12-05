@@ -1,5 +1,20 @@
 {
   "name": "b&b-manager-pro",
+  "description": "Gestionale PMS full-stack per B&B e strutture ricettive con Channel Manager iCal bidirezionale, anti-overbooking, Concierge AI vocale live, Inbox multilingua, Portale Ospite con self check-in OCR, Housekeeping mobile, domotica IoT e sync cloud multi-ruolo.",
+  "keywords": [
+    "hospitality",
+    "pms",
+    "bed-and-breakfast",
+    "channel-manager",
+    "ical",
+    "react",
+    "typescript",
+    "pwa",
+    "firebase",
+    "iot",
+    "voice-ai",
+    "recharts"
+  ],
   "private": true,
   "version": "0.0.0",
   "type": "module",
