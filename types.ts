@@ -541,5 +541,225 @@ export interface AIUpsellRecommendationBundle {
   reasoning: string;
 }
 
+export type StaffRole =
+  | 'owner'
+  | 'manager'
+  | 'receptionist'
+  | 'housekeeping'
+  | 'accountant';
 
+export type MemberStatus = 'active' | 'suspended';
+
+export interface PropertyMemberRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: StaffRole;
+  status: MemberStatus;
+  invitedByUid: string;
+  createdAtLabel?: string;
+}
+
+export interface PropertyInviteRecord {
+  email: string;
+  displayName: string;
+  role: Exclude<StaffRole, 'owner'>;
+  status: 'pending' | 'accepted' | 'revoked';
+  invitedByUid: string;
+  createdAtLabel?: string;
+}
+
+export type CloudAuthState =
+  | 'loading'
+  | 'signed-out'
+  | 'unauthorized'
+  | 'ready';
+
+export type InboxChannel = 'whatsapp' | 'booking' | 'airbnb' | 'email' | 'voice';
+
+export type InboxIntent =
+  | 'booking_inquiry'
+  | 'checkin_info'
+  | 'upsell_request'
+  | 'complaint'
+  | 'local_tips'
+  | 'general';
+
+export interface InboxMessage {
+  id: string;
+  sender: 'guest' | 'staff' | 'concierge-ai';
+  text: string;
+  italianTranslation?: string;
+  timestamp: string;
+  languageCode?: string;
+}
+
+export interface InboxAIAnalysis {
+  detectedLanguageCode: string;
+  detectedLanguageName: string;
+  italianTranslation: string;
+  intent: InboxIntent;
+  urgency: 'low' | 'medium' | 'high';
+  sentiment: 'positive' | 'neutral' | 'negative';
+  summaryIt: string;
+  replyInGuestLanguage: string;
+  replyItalianPreview: string;
+  suggestedTaskTitle?: string;
+  suggestedTaskCategory?: 'cleaning' | 'communication' | 'maintenance' | 'security';
+}
+
+export interface InboxThread {
+  id: string;
+  channel: InboxChannel;
+  guestName: string;
+  guestContact: string;
+  guestId?: string;
+  bookingId?: string;
+  roomId?: string;
+  roomLabel?: string;
+  stayWindow?: string;
+  languageCode: string;
+  languageName: string;
+  unread: boolean;
+  status: 'open' | 'resolved';
+  priority: 'low' | 'medium' | 'high';
+  lastUpdatedAt: string;
+  messages: InboxMessage[];
+  aiAnalysis?: InboxAIAnalysis;
+}
+
+export type LiveVoiceMode = 'concierge' | 'interpreter';
+export type LiveVoiceName = 'Zephyr' | 'Kore' | 'Puck' | 'Charon' | 'Fenrir';
+
+export interface LiveTranscriptEntry {
+  id: string;
+  speaker: 'user' | 'ai' | 'tool';
+  text: string;
+  timestamp: string;
+}
+
+// Channel Manager iCal Bidirezionale & Overbooking
+export type OtaChannelProvider = 'booking' | 'airbnb' | 'vrbo' | 'expedia' | 'custom';
+
+export interface ICalFeedConnection {
+  id: string;
+  roomId: string;
+  provider: OtaChannelProvider;
+  label: string;
+  importUrl: string;
+  enabled: boolean;
+  syncIntervalMinutes: 15 | 30 | 60 | 0;
+  lastSyncAt?: string;
+  lastSyncStatus: 'idle' | 'ok' | 'warning' | 'error';
+  lastSyncMessage?: string;
+  importedEventsCount: number;
+}
+
+export interface ExternalICalEvent {
+  id: string;
+  uid: string;
+  connectionId: string;
+  provider: OtaChannelProvider;
+  roomId: string;
+  summary: string;
+  description?: string;
+  checkIn: string; // YYYY-MM-DD
+  checkOut: string; // YYYY-MM-DD
+  importedAt: string;
+  importedAsBookingId?: string;
+  ignored?: boolean;
+}
+
+export type ConflictSeverity = 'critical' | 'warning';
+
+export interface OverbookingConflict {
+  id: string;
+  roomId: string;
+  severity: ConflictSeverity;
+  kind: 'pms-vs-ota' | 'ota-vs-ota' | 'pms-vs-pms';
+  overlapStart: string;
+  overlapEnd: string;
+  overlapNights: number;
+  sourceALabel: string;
+  sourceAChannel: string;
+  sourceAId: string;
+  sourceAType: 'pms' | 'ota';
+  sourceBLabel: string;
+  sourceBChannel: string;
+  sourceBId: string;
+  sourceBType: 'pms' | 'ota';
+  alternativeRoomIds: string[];
+}
+
+export interface ChannelSyncLogEntry {
+  id: string;
+  timestamp: string;
+  roomId: string;
+  provider: OtaChannelProvider | 'export';
+  direction: 'import' | 'export';
+  status: 'ok' | 'conflict' | 'error';
+  summary: string;
+}
+
+// Housekeeping Mobile & Domotica / Consumi Energetici
+export type HousekeepingStage = 'dirty' | 'in-progress' | 'inspecting' | 'ready';
+
+export interface HousekeepingChecklistItem {
+  id: string;
+  label: string;
+  completed: boolean;
+}
+
+export interface RoomHousekeepingState {
+  roomId: string;
+  stage: HousekeepingStage;
+  assignedStaff: string;
+  priority: 'urgent' | 'normal' | 'low';
+  estimatedMinutes: number;
+  elapsedSeconds: number;
+  timerRunning: boolean;
+  lastCleanedAt?: string;
+  notes?: string;
+  checklist: HousekeepingChecklistItem[];
+}
+
+export interface LinenStockItem {
+  id: string;
+  name: string;
+  unit: string;
+  inStock: number;
+  minThreshold: number;
+}
+
+export type HvacMode = 'cool' | 'heat' | 'eco' | 'fan' | 'off';
+export type LightingScene = 'welcome' | 'relax' | 'cleaning' | 'off';
+
+export interface RoomDomoticsState {
+  roomId: string;
+  hvacPower: boolean;
+  hvacMode: HvacMode;
+  targetTempC: number;
+  ambientTempC: number;
+  humidityPct: number;
+  lightsOn: boolean;
+  lightBrightnessPct: number;
+  lightingScene: LightingScene;
+  doorLocked: boolean;
+  lockBatteryPct: number;
+  presenceDetected: boolean;
+  windowOpen: boolean;
+  ecoModeActive: boolean;
+  currentPowerWatts: number;
+  todayKwh: number;
+  baselineKwh: number;
+  lastUpdatedAt: string;
+}
+
+export interface EnergyAutomationRules {
+  autoEcoOnCheckout: boolean;
+  suspendHvacOnWindowOpen: boolean;
+  preHeatBeforeCheckIn: boolean;
+  cleaningLightBoost: boolean;
+  tariffEurPerKwh: number;
+}
 

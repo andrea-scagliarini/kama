@@ -2,7 +2,8 @@
   "name": "B&B Manager Pro",
   "description": "Un'applicazione moderna per la gestione completa di un Bed & Breakfast, con dashboard analitica e assistente AI per la comunicazione con gli ospiti.",
   "requestFramePermissions": [
-    "camera"
+    "camera",
+    "microphone"
   ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

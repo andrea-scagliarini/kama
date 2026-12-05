@@ -1,16 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
 import AdvancedAnalyticsDashboard from './components/AdvancedAnalyticsDashboard';
 import AIApiSettings from './components/AIApiSettings';
 import AIAssistant from './components/AIAssistant';
 import AIInsightsDashboard from './components/AIInsightsDashboard';
 import AIInvoiceExporter from './components/AIInvoiceExporter';
 import BookingList from './components/BookingList';
+import ChannelManagerICal from './components/ChannelManagerICal';
 import CommandPaletteModal from './components/CommandPaletteModal';
+import ConciergeInboxHub from './components/ConciergeInboxHub';
 import Dashboard from './components/Dashboard';
 import DocumentManager from './components/DocumentManager';
 import GoogleCalendarSync from './components/GoogleCalendarSync';
 import GuestDirectory from './components/GuestDirectory';
 import GuestPortalApp from './components/GuestPortalApp';
+import HousekeepingDomoticsHub from './components/HousekeepingDomoticsHub';
 import {
   BellIcon,
   CheckIcon,
@@ -18,6 +27,7 @@ import {
   MenuIcon,
   PlusIcon,
   SearchIcon,
+  ShieldCheckIcon,
 } from './components/Icons';
 import LoyaltyProgram from './components/LoyaltyProgram';
 import MaintenanceLog from './components/MaintenanceLog';
@@ -33,13 +43,57 @@ import SentimentAnalysis from './components/SentimentAnalysis';
 import Sidebar from './components/Sidebar';
 import SmartPricing from './components/SmartPricing';
 import TaskAutomation from './components/TaskAutomation';
+import TeamCloudAccess from './components/TeamCloudAccess';
 import ThemeToggle from './components/ThemeToggle';
 import TouristTaxCalculator from './components/TouristTaxCalculator';
 import { ThemePreference, useTheme } from './hooks/useTheme';
+import { auth, googleProvider } from './services/firebase';
+import {
+  bootstrapUserAndMembership,
+  createAutomatedTaskCloud,
+  createBookingCloud,
+  createGuestCloud,
+  createUpsellOrderCloud,
+  createUpsellServiceCloud,
+  deleteAutomatedTaskCloud,
+  deleteDocumentCloud,
+  deleteMaintenanceTicketCloud,
+  inviteStaffMemberCloud,
+  mapBookingDoc,
+  mapDocumentDoc,
+  mapGuestDoc,
+  mapInviteDoc,
+  mapMaintenanceDoc,
+  mapMemberDoc,
+  mapRoomDoc,
+  mapTaskDoc,
+  mapUpsellOrderDoc,
+  mapUpsellServiceDoc,
+  removeMemberCloud,
+  revokeInviteCloud,
+  seedInitialPropertyDataToCloud,
+  subscribePropertyCollection,
+  toggleUpsellServiceCloud,
+  updateAutomatedTaskStatusCloud,
+  updateBookingCloud,
+  updateMemberRoleOrStatusCloud,
+  updatePropertyLocationCloud,
+  updateRoomPricesCloud,
+  updateRoomStatusCloud,
+  updateUpsellOrderStatusCloud,
+  upsertDocumentCloud,
+  upsertMaintenanceTicketCloud,
+} from './services/firestoreSyncService';
 import {
   loadOfflineState,
   saveOfflineState,
 } from './services/offlineStorageService';
+import {
+  canAccessTab,
+  DEFAULT_PROPERTY_ID,
+  getRolePermissions,
+  ROLE_META,
+} from './services/rbacService';
 import {
   DEFAULT_AI_API_CONFIG,
   setActiveAiConfig,
@@ -53,6 +107,21 @@ import {
   INITIAL_UPSELL_ORDERS,
   INITIAL_UPSELL_SERVICES,
 } from './services/guestPortalService';
+import { INITIAL_INBOX_THREADS } from './services/omnichannelService';
+import {
+  detectOverbookingConflicts,
+  INITIAL_EXTERNAL_ICAL_EVENTS,
+  INITIAL_ICAL_CONNECTIONS,
+  INITIAL_SYNC_LOGS,
+  OTA_PROVIDER_META,
+} from './services/channelManagerService';
+import {
+  buildInitialDomoticsStates,
+  buildInitialHousekeepingStates,
+  calculateRoomPowerWatts,
+  DEFAULT_ENERGY_RULES,
+  INITIAL_LINEN_STOCK,
+} from './services/housekeepingDomoticsService';
 import {
   INITIAL_AUTOMATED_TASKS,
   INITIAL_AUTOMATION_RULES,
@@ -75,19 +144,32 @@ import {
   AutomationRule,
   Booking,
   BookingTaxRecord,
+  ChannelSyncLogEntry,
+  CloudAuthState,
+  EnergyAutomationRules,
+  ExternalICalEvent,
   Guest,
   GuestPortalSubmission,
   GuestReview,
+  ICalFeedConnection,
+  InboxThread,
+  LinenStockItem,
   LoyaltyConfig,
   LoyaltyReward,
   LoyaltyTransaction,
   MaintenanceTicket,
+  MemberStatus,
   NotificationCategory,
   PropertyDocument,
+  PropertyInviteRecord,
   PropertyLocationConfig,
+  PropertyMemberRecord,
   PushNotificationSettings,
   Room,
+  RoomDomoticsState,
+  RoomHousekeepingState,
   RoomStatus,
+  StaffRole,
   TouristTaxConfig,
   UpsellOrder,
   UpsellOrderStatus,
@@ -100,6 +182,7 @@ const TAB_LABELS: Record<string, string> = {
   'ai-insights': 'Dashboard AI Insight',
   'occupancy-forecast': 'Previsione Occupazione AI',
   bookings: 'Prenotazioni',
+  'channel-manager': 'Channel Manager iCal & Overbooking',
   'google-calendar': 'Google Calendar',
   rooms: 'Camere',
   pricing: 'Tariffe Smart',
@@ -109,6 +192,7 @@ const TAB_LABELS: Record<string, string> = {
   'ai-invoice': 'Esportazione Fattura AI',
   'tourist-tax': 'Tassa di Soggiorno',
   maps: 'Mappa & Territorio',
+  'housekeeping-iot': 'Housekeeping Mobile & Domotica IoT',
   maintenance: 'Manutenzioni',
   sentiment: 'Sentiment Ospiti',
   automation: 'Task Automation',
@@ -117,7 +201,9 @@ const TAB_LABELS: Record<string, string> = {
   documents: 'Gestione Documenti',
   loyalty: 'Programma Fedeltà',
   'ai-assistant': 'Assistente AI',
+  'concierge-inbox': 'Concierge AI Vocale & Inbox',
   'ai-api-config': 'Configura API AI',
+  'team-cloud': 'Team, Ruoli & Cloud DB',
 };
 
 const AI_CONFIG_STORAGE_KEY = 'bb_manager_ai_config_v1';
@@ -205,6 +291,24 @@ const App: React.FC = () => {
     lat: 40.9964,
     lng: 17.2186,
   });
+  const propertyLocationRef = useRef<PropertyLocationConfig>(propertyLocation);
+  propertyLocationRef.current = propertyLocation;
+
+  // Firebase Auth, Multi-Role RBAC & Cloud Firestore State
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudAuthState, setCloudAuthState] = useState<CloudAuthState>('loading');
+  const [currentRole, setCurrentRole] = useState<StaffRole | null>(null);
+  const [propertySeeded, setPropertySeeded] = useState(false);
+  const [cloudMembers, setCloudMembers] = useState<PropertyMemberRecord[]>([]);
+  const [cloudInvites, setCloudInvites] = useState<PropertyInviteRecord[]>([]);
+  const [signingIn, setSigningIn] = useState(false);
+  const [seedingCloud, setSeedingCloud] = useState(false);
+
+  const currentPermissions =
+    cloudAuthState === 'ready' && currentRole
+      ? getRolePermissions(currentRole)
+      : null;
+  const isCloudSyncActive = cloudAuthState === 'ready' && propertySeeded;
 
   // Tourist Tax Config & Booking Records
   const [taxConfig, setTaxConfig] = useState<TouristTaxConfig>({
@@ -259,6 +363,32 @@ const App: React.FC = () => {
   );
   const [upsellOrders, setUpsellOrders] = useState<UpsellOrder[]>(() =>
     loadOfflineState('upsell_orders', INITIAL_UPSELL_ORDERS)
+  );
+  const [inboxThreads, setInboxThreads] = useState<InboxThread[]>(() =>
+    loadOfflineState('inbox_threads', INITIAL_INBOX_THREADS)
+  );
+  // Channel Manager iCal Bidirezionale State
+  const [icalConnections, setIcalConnections] = useState<ICalFeedConnection[]>(() =>
+    loadOfflineState('ical_connections', INITIAL_ICAL_CONNECTIONS)
+  );
+  const [externalIcalEvents, setExternalIcalEvents] = useState<ExternalICalEvent[]>(() =>
+    loadOfflineState('external_ical_events', INITIAL_EXTERNAL_ICAL_EVENTS)
+  );
+  const [channelSyncLogs, setChannelSyncLogs] = useState<ChannelSyncLogEntry[]>(() =>
+    loadOfflineState('channel_sync_logs', INITIAL_SYNC_LOGS)
+  );
+  // Housekeeping Mobile & Domotica / Energia State
+  const [housekeepingStates, setHousekeepingStates] = useState<RoomHousekeepingState[]>(() =>
+    loadOfflineState('housekeeping_states', buildInitialHousekeepingStates(MOCK_ROOMS))
+  );
+  const [linenStock, setLinenStock] = useState<LinenStockItem[]>(() =>
+    loadOfflineState('linen_stock', INITIAL_LINEN_STOCK)
+  );
+  const [domoticsStates, setDomoticsStates] = useState<RoomDomoticsState[]>(() =>
+    loadOfflineState('domotics_states', buildInitialDomoticsStates(MOCK_ROOMS))
+  );
+  const [energyRules, setEnergyRules] = useState<EnergyAutomationRules>(() =>
+    loadOfflineState('energy_rules', DEFAULT_ENERGY_RULES)
   );
   const [guestPortalSubmissions, setGuestPortalSubmissions] = useState<
     Record<string, GuestPortalSubmission>
@@ -315,6 +445,30 @@ const App: React.FC = () => {
   useEffect(() => {
     saveOfflineState('guest_portal_submissions', guestPortalSubmissions);
   }, [guestPortalSubmissions]);
+  useEffect(() => {
+    saveOfflineState('inbox_threads', inboxThreads);
+  }, [inboxThreads]);
+  useEffect(() => {
+    saveOfflineState('ical_connections', icalConnections);
+  }, [icalConnections]);
+  useEffect(() => {
+    saveOfflineState('external_ical_events', externalIcalEvents);
+  }, [externalIcalEvents]);
+  useEffect(() => {
+    saveOfflineState('channel_sync_logs', channelSyncLogs);
+  }, [channelSyncLogs]);
+  useEffect(() => {
+    saveOfflineState('housekeeping_states', housekeepingStates);
+  }, [housekeepingStates]);
+  useEffect(() => {
+    saveOfflineState('linen_stock', linenStock);
+  }, [linenStock]);
+  useEffect(() => {
+    saveOfflineState('domotics_states', domoticsStates);
+  }, [domoticsStates]);
+  useEffect(() => {
+    saveOfflineState('energy_rules', energyRules);
+  }, [energyRules]);
 
   const handleSelectThemePreference = (next: ThemePreference) => {
     setThemePreference(next);
@@ -372,6 +526,359 @@ const App: React.FC = () => {
   };
 
   const notify = (msg: string) => setToastMessage(msg);
+
+  const requireRolePermission = (allowed: boolean, actionLabel: string): boolean => {
+    if (currentPermissions && currentRole && !allowed) {
+      notify(
+        `Permessi insufficienti per ${actionLabel} (ruolo ${ROLE_META[currentRole].shortLabel})`
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const syncCloudWrite = (operation: Promise<void>) => {
+    void operation.catch((error) => {
+      console.error('Firestore cloud write failed:', error);
+      notify('Errore sincronizzazione Cloud Firestore: verifica i permessi del tuo ruolo');
+    });
+  };
+
+  // Firebase Auth session listener & membership bootstrap
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      if (!user) {
+        setFirebaseUser(null);
+        setCurrentRole(null);
+        setPropertySeeded(false);
+        setCloudMembers([]);
+        setCloudInvites([]);
+        setCloudAuthState('signed-out');
+        return;
+      }
+
+      setFirebaseUser(user);
+      setCloudAuthState('loading');
+      try {
+        const result = await bootstrapUserAndMembership(
+          user,
+          propertyLocationRef.current
+        );
+        if (!active) return;
+        if (result.authorized && result.role) {
+          setCurrentRole(result.role);
+          setPropertySeeded(result.propertySeeded);
+          if (result.propertyLocation) {
+            setPropertyLocation(result.propertyLocation);
+          }
+          setCloudAuthState('ready');
+          if (result.claimedInviteRole) {
+            notify(
+              `Benvenuto nel team! Ruolo assegnato: ${ROLE_META[result.claimedInviteRole].label}`
+            );
+          }
+        } else {
+          setCurrentRole(null);
+          setPropertySeeded(false);
+          setCloudAuthState('unauthorized');
+        }
+      } catch (err) {
+        console.error('Auth bootstrap failed:', err);
+        if (!active) return;
+        setCurrentRole(null);
+        setCloudAuthState('unauthorized');
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Enforce RBAC route guard when role is active
+  useEffect(() => {
+    if (
+      cloudAuthState === 'ready' &&
+      currentRole &&
+      !canAccessTab(currentRole, activeTab)
+    ) {
+      setActiveTab('dashboard');
+    }
+  }, [cloudAuthState, currentRole, activeTab]);
+
+  // Role-gated bounded real-time Cloud Firestore listeners
+  useEffect(() => {
+    if (cloudAuthState !== 'ready' || !firebaseUser || !currentRole) {
+      return;
+    }
+
+    const perms = getRolePermissions(currentRole);
+    const unsubs: (() => void)[] = [];
+
+    if (currentRole === 'owner' || currentRole === 'manager') {
+      unsubs.push(
+        subscribePropertyCollection(
+          DEFAULT_PROPERTY_ID,
+          'members',
+          mapMemberDoc,
+          setCloudMembers,
+          100
+        )
+      );
+    } else {
+      setCloudMembers([]);
+    }
+
+    if (currentRole === 'owner') {
+      unsubs.push(
+        subscribePropertyCollection(
+          DEFAULT_PROPERTY_ID,
+          'invites',
+          mapInviteDoc,
+          setCloudInvites,
+          100
+        )
+      );
+    } else {
+      setCloudInvites([]);
+    }
+
+    if (propertySeeded) {
+      unsubs.push(
+        subscribePropertyCollection(
+          DEFAULT_PROPERTY_ID,
+          'rooms',
+          mapRoomDoc,
+          setRooms,
+          100
+        ),
+        subscribePropertyCollection(
+          DEFAULT_PROPERTY_ID,
+          'bookings',
+          mapBookingDoc,
+          setBookings,
+          100
+        ),
+        subscribePropertyCollection(
+          DEFAULT_PROPERTY_ID,
+          'upsellServices',
+          mapUpsellServiceDoc,
+          setUpsellServices,
+          100
+        ),
+        subscribePropertyCollection(
+          DEFAULT_PROPERTY_ID,
+          'upsellOrders',
+          mapUpsellOrderDoc,
+          setUpsellOrders,
+          100
+        )
+      );
+
+      if (perms.canReadGuestsPii) {
+        unsubs.push(
+          subscribePropertyCollection(
+            DEFAULT_PROPERTY_ID,
+            'guests',
+            mapGuestDoc,
+            setGuests,
+            100
+          ),
+          subscribePropertyCollection(
+            DEFAULT_PROPERTY_ID,
+            'documents',
+            mapDocumentDoc,
+            setDocuments,
+            100
+          )
+        );
+      } else {
+        // Enforce client-side PII isolation matching Firestore rules for Housekeeping
+        setGuests([]);
+        setDocuments([]);
+      }
+
+      if (perms.canToggleTasks) {
+        unsubs.push(
+          subscribePropertyCollection(
+            DEFAULT_PROPERTY_ID,
+            'maintenanceTickets',
+            mapMaintenanceDoc,
+            setMaintenanceTickets,
+            100
+          ),
+          subscribePropertyCollection(
+            DEFAULT_PROPERTY_ID,
+            'automatedTasks',
+            mapTaskDoc,
+            setAutomatedTasks,
+            100
+          )
+        );
+      }
+    }
+
+    return () => {
+      unsubs.forEach((unsub) => unsub());
+    };
+  }, [cloudAuthState, firebaseUser?.uid, currentRole, propertySeeded]);
+
+  const handleSignInGoogle = async () => {
+    setSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      notify('Accesso Google completato');
+    } catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user') {
+        notify('Accesso Google annullato');
+      } else {
+        console.error('Google Sign-In error:', error);
+        notify('Impossibile completare l’accesso Google. Riprova.');
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      notify('Disconnesso dal database cloud');
+    } catch (error) {
+      console.error('Sign out error:', error);
+      notify('Errore durante la disconnessione');
+    }
+  };
+
+  const handleRetryBootstrap = async () => {
+    if (!firebaseUser) return;
+    setCloudAuthState('loading');
+    try {
+      const result = await bootstrapUserAndMembership(
+        firebaseUser,
+        propertyLocationRef.current
+      );
+      if (result.authorized && result.role) {
+        setCurrentRole(result.role);
+        setPropertySeeded(result.propertySeeded);
+        if (result.propertyLocation) {
+          setPropertyLocation(result.propertyLocation);
+        }
+        setCloudAuthState('ready');
+        notify(`Accesso abilitato con ruolo ${ROLE_META[result.role].label}`);
+      } else {
+        setCloudAuthState('unauthorized');
+        notify(`Nessun invito attivo trovato per ${firebaseUser.email}`);
+      }
+    } catch (error) {
+      console.error('Retry bootstrap error:', error);
+      setCloudAuthState('unauthorized');
+      notify('Verifica invito non riuscita');
+    }
+  };
+
+  const handleSeedCloudData = async () => {
+    if (seedingCloud || propertySeeded) return;
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageTeam), 'inizializzare il database cloud')) {
+      return;
+    }
+    setSeedingCloud(true);
+    try {
+      await seedInitialPropertyDataToCloud(DEFAULT_PROPERTY_ID, {
+        rooms,
+        guests,
+        bookings,
+        maintenanceTickets,
+        automatedTasks,
+        upsellServices,
+        upsellOrders,
+        documents,
+      });
+      setPropertySeeded(true);
+      notify('Dati iniziali caricati su Cloud Firestore! Sincronizzazione multi-dispositivo attiva.');
+    } catch (error) {
+      console.error('Cloud seed failed:', error);
+      notify('Errore nel caricamento iniziale su Cloud Firestore');
+    } finally {
+      setSeedingCloud(false);
+    }
+  };
+
+  const handleInviteMember = async (
+    email: string,
+    displayName: string,
+    role: Exclude<StaffRole, 'owner'>
+  ) => {
+    if (!firebaseUser || !requireRolePermission(Boolean(currentPermissions?.canManageTeam), 'invitare collaboratori')) {
+      return;
+    }
+    try {
+      await inviteStaffMemberCloud(
+        DEFAULT_PROPERTY_ID,
+        email,
+        displayName,
+        role,
+        firebaseUser.uid
+      );
+      notify(`Invito creato per ${email} (${ROLE_META[role].shortLabel})`);
+    } catch (error) {
+      console.error('Invite member failed:', error);
+      notify('Errore nella creazione dell’invito');
+    }
+  };
+
+  const handleUpdateMember = async (
+    memberUid: string,
+    updates: { role?: StaffRole; status?: MemberStatus }
+  ) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageTeam), 'modificare i ruoli del team')) {
+      return;
+    }
+    try {
+      await updateMemberRoleOrStatusCloud(DEFAULT_PROPERTY_ID, memberUid, updates);
+      notify('Permessi del collaboratore aggiornati su Firestore');
+    } catch (error) {
+      console.error('Update member failed:', error);
+      notify('Errore nell’aggiornamento del collaboratore');
+    }
+  };
+
+  const handleRemoveMember = async (memberUid: string) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageTeam), 'rimuovere collaboratori')) {
+      return;
+    }
+    try {
+      await removeMemberCloud(DEFAULT_PROPERTY_ID, memberUid);
+      notify('Collaboratore rimosso dalla struttura');
+    } catch (error) {
+      console.error('Remove member failed:', error);
+      notify('Errore nella rimozione del collaboratore');
+    }
+  };
+
+  const handleRevokeInvite = async (email: string) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageTeam), 'revocare inviti')) {
+      return;
+    }
+    try {
+      await revokeInviteCloud(DEFAULT_PROPERTY_ID, email);
+      notify(`Invito per ${email} rimosso`);
+    } catch (error) {
+      console.error('Revoke invite failed:', error);
+      notify('Errore nella rimozione dell’invito');
+    }
+  };
+
+  const handleUpdatePropertyLocation = (next: PropertyLocationConfig) => {
+    setPropertyLocation(next);
+    if (isCloudSyncActive && currentPermissions?.canManageTeam) {
+      syncCloudWrite(updatePropertyLocationCloud(DEFAULT_PROPERTY_ID, next));
+    }
+  };
 
   const dispatchPushNotification = (
     title: string,
@@ -439,20 +946,32 @@ const App: React.FC = () => {
   };
 
   const handleUpdateRoomStatus = (roomId: string, status: RoomStatus) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canUpdateRoomStatus), 'aggiornare lo stato camera')) {
+      return;
+    }
     setRooms((prev) =>
       prev.map((r) => (r.id === roomId ? { ...r, status } : r))
     );
+    if (isCloudSyncActive) {
+      syncCloudWrite(updateRoomStatusCloud(DEFAULT_PROPERTY_ID, roomId, status));
+    }
     const roomName = rooms.find((r) => r.id === roomId)?.name ?? roomId;
     notify(`Stato di ${roomName} aggiornato`);
   };
 
   const handleAddGuest = (guestData: Omit<Guest, 'id'>) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageGuests), 'registrare nuovi ospiti')) {
+      return;
+    }
     const newGuest: Guest = {
       ...guestData,
       id: `g-${Date.now()}`,
     };
     setGuests((prev) => [newGuest, ...prev]);
     setNbGuestId(newGuest.id);
+    if (isCloudSyncActive) {
+      syncCloudWrite(createGuestCloud(DEFAULT_PROPERTY_ID, newGuest));
+    }
     notify(`${newGuest.firstName} ${newGuest.lastName} registrato`);
   };
 
@@ -487,14 +1006,23 @@ const App: React.FC = () => {
           : r
       )
     );
+    if (isCloudSyncActive && (!currentPermissions || currentPermissions.canManageBookings)) {
+      syncCloudWrite(createAutomatedTaskCloud(DEFAULT_PROPERTY_ID, newTask));
+    }
     return true;
   };
 
   const handleUpdateBooking = (updated: Booking) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageBookings), 'modificare prenotazioni')) {
+      return;
+    }
     const previous = bookings.find((b) => b.id === updated.id);
     setBookings((prev) =>
       prev.map((b) => (b.id === updated.id ? updated : b))
     );
+    if (isCloudSyncActive) {
+      syncCloudWrite(updateBookingCloud(DEFAULT_PROPERTY_ID, updated));
+    }
     const guestObj = guests.find((guest) => guest.id === updated.guestId);
     const roomObj = rooms.find((room) => room.id === updated.roomId);
     const roomLabel = roomObj ? `${roomObj.id} · ${roomObj.name}` : updated.roomId;
@@ -526,11 +1054,51 @@ const App: React.FC = () => {
             r.id === updated.roomId ? { ...r, status: 'cleaning' } : r
           )
         );
+        if (isCloudSyncActive) {
+          syncCloudWrite(
+            updateRoomStatusCloud(DEFAULT_PROPERTY_ID, updated.roomId, 'cleaning')
+          );
+        }
         dispatchPushNotification(
           `Automazione Check-out — ${roomLabel}`,
           'Task di pulizia assegnato e stato camera impostato in preparazione.',
           'checkin',
           'automation'
+        );
+      }
+
+      // Sync Housekeeping queue + Domotics Eco Standby on Check-out
+      setHousekeepingStates((prev) =>
+        prev.map((h) =>
+          h.roomId === updated.roomId
+            ? {
+                ...h,
+                stage: 'dirty',
+                priority: 'urgent',
+                timerRunning: false,
+                elapsedSeconds: 0,
+                checklist: h.checklist.map((c) => ({ ...c, completed: false })),
+              }
+            : h
+        )
+      );
+      if (energyRules.autoEcoOnCheckout) {
+        setDomoticsStates((prev) =>
+          prev.map((d) => {
+            if (d.roomId !== updated.roomId) return d;
+            const next: RoomDomoticsState = {
+              ...d,
+              hvacPower: false,
+              hvacMode: 'eco',
+              lightsOn: false,
+              lightBrightnessPct: 0,
+              lightingScene: 'off',
+              presenceDetected: false,
+              ecoModeActive: true,
+              lastUpdatedAt: nowLabel(),
+            };
+            return { ...next, currentPowerWatts: calculateRoomPowerWatts(next) };
+          })
         );
       }
     }
@@ -552,6 +1120,9 @@ const App: React.FC = () => {
 
   const handleCreateBooking = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageBookings), 'creare prenotazioni')) {
+      return;
+    }
     if (!nbGuestId || !nbRoomId) return;
     const created: Booking = {
       id: `b-${Date.now()}`,
@@ -564,6 +1135,9 @@ const App: React.FC = () => {
       status: 'confirmed',
     };
     setBookings((prev) => [created, ...prev]);
+    if (isCloudSyncActive) {
+      syncCloudWrite(createBookingCloud(DEFAULT_PROPERTY_ID, created));
+    }
     setNewBookingOpen(false);
     setActiveTab('bookings');
 
@@ -601,6 +1175,9 @@ const App: React.FC = () => {
     checkIn?: string;
     checkOut?: string;
   }) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageBookings), 'creare prenotazioni')) {
+      return;
+    }
     if (prefill?.roomId) {
       setNbRoomId(prefill.roomId);
     }
@@ -619,6 +1196,9 @@ const App: React.FC = () => {
   };
 
   const handleApplyRoomPrices = (updates: { roomId: string; price: number }[]) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageRooms), 'aggiornare le tariffe camere')) {
+      return;
+    }
     const updateMap = new Map(updates.map((u) => [u.roomId, u.price]));
     setRooms((prev) =>
       prev.map((room) =>
@@ -627,6 +1207,9 @@ const App: React.FC = () => {
           : room
       )
     );
+    if (isCloudSyncActive) {
+      syncCloudWrite(updateRoomPricesCloud(DEFAULT_PROPERTY_ID, updates));
+    }
     if (updates.length === 1) {
       const roomName = rooms.find((r) => r.id === updates[0].roomId)?.name ?? updates[0].roomId;
       notify(`Tariffa di ${roomName} aggiornata a € ${updates[0].price}/notte`);
@@ -639,6 +1222,9 @@ const App: React.FC = () => {
     ticketData: Omit<MaintenanceTicket, 'id' | 'reportedAt'>,
     markRoomMaintenance: boolean
   ) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageMaintenance), 'aprire segnalazioni di manutenzione')) {
+      return;
+    }
     const today = new Date().toISOString().slice(0, 10);
     const created: MaintenanceTicket = {
       ...ticketData,
@@ -646,12 +1232,22 @@ const App: React.FC = () => {
       reportedAt: today,
     };
     setMaintenanceTickets((prev) => [created, ...prev]);
+    if (isCloudSyncActive) {
+      syncCloudWrite(
+        upsertMaintenanceTicketCloud(DEFAULT_PROPERTY_ID, created, false)
+      );
+    }
     if (markRoomMaintenance && ticketData.roomId !== 'common') {
       setRooms((prev) =>
         prev.map((r) =>
           r.id === ticketData.roomId ? { ...r, status: 'maintenance' } : r
         )
       );
+      if (isCloudSyncActive) {
+        syncCloudWrite(
+          updateRoomStatusCloud(DEFAULT_PROPERTY_ID, ticketData.roomId, 'maintenance')
+        );
+      }
     }
     if (
       pushSettings.onUrgentMaintenance &&
@@ -668,14 +1264,28 @@ const App: React.FC = () => {
   };
 
   const handleUpdateMaintenanceTicket = (updated: MaintenanceTicket) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageMaintenance), 'aggiornare interventi di manutenzione')) {
+      return;
+    }
     setMaintenanceTickets((prev) =>
       prev.map((t) => (t.id === updated.id ? updated : t))
     );
+    if (isCloudSyncActive) {
+      syncCloudWrite(
+        upsertMaintenanceTicketCloud(DEFAULT_PROPERTY_ID, updated, true)
+      );
+    }
     notify(`Intervento "${updated.title}" aggiornato`);
   };
 
   const handleDeleteMaintenanceTicket = (ticketId: string) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageRooms), 'eliminare segnalazioni di manutenzione')) {
+      return;
+    }
     setMaintenanceTickets((prev) => prev.filter((t) => t.id !== ticketId));
+    if (isCloudSyncActive) {
+      syncCloudWrite(deleteMaintenanceTicketCloud(DEFAULT_PROPERTY_ID, ticketId));
+    }
     notify('Segnalazione rimossa dal registro');
   };
 
@@ -800,6 +1410,9 @@ const App: React.FC = () => {
     };
 
     setAutomatedTasks((prev) => [newTask, ...prev]);
+    if (isCloudSyncActive && (!currentPermissions || currentPermissions.canManageBookings)) {
+      syncCloudWrite(createAutomatedTaskCloud(DEFAULT_PROPERTY_ID, newTask));
+    }
     setAutomationRules((prev) =>
       prev.map((r) =>
         r.id === rule.id
@@ -828,6 +1441,9 @@ const App: React.FC = () => {
   };
 
   const handleToggleTaskStatus = (taskId: string) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canToggleTasks), 'aggiornare i task operativi')) {
+      return;
+    }
     const target = automatedTasks.find((t) => t.id === taskId);
     if (!target) return;
     const nextStatus: AutomatedTask['status'] =
@@ -836,6 +1452,11 @@ const App: React.FC = () => {
     setAutomatedTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, status: nextStatus } : t))
     );
+    if (isCloudSyncActive) {
+      syncCloudWrite(
+        updateAutomatedTaskStatusCloud(DEFAULT_PROPERTY_ID, taskId, nextStatus)
+      );
+    }
 
     if (nextStatus === 'completed' && target.category === 'cleaning' && target.roomId) {
       const linkedRoom = rooms.find((r) => r.id === target.roomId);
@@ -845,6 +1466,11 @@ const App: React.FC = () => {
             r.id === linkedRoom.id ? { ...r, status: 'available' } : r
           )
         );
+        if (isCloudSyncActive) {
+          syncCloudWrite(
+            updateRoomStatusCloud(DEFAULT_PROPERTY_ID, linkedRoom.id, 'available')
+          );
+        }
         notify(`Pulizia completata · ${linkedRoom.name} ora disponibile`);
         return;
       }
@@ -858,33 +1484,68 @@ const App: React.FC = () => {
   };
 
   const handleDeleteTask = (taskId: string) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageRooms), 'eliminare task')) {
+      return;
+    }
     setAutomatedTasks((prev) => prev.filter((t) => t.id !== taskId));
+    if (isCloudSyncActive) {
+      syncCloudWrite(deleteAutomatedTaskCloud(DEFAULT_PROPERTY_ID, taskId));
+    }
     notify('Task rimosso dalla coda');
   };
 
   const handleClearCompletedTasks = () => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageRooms), 'archiviare task completati')) {
+      return;
+    }
+    const completedIds = automatedTasks
+      .filter((t) => t.status === 'completed')
+      .map((t) => t.id);
     setAutomatedTasks((prev) => prev.filter((t) => t.status !== 'completed'));
+    if (isCloudSyncActive) {
+      completedIds.forEach((id) =>
+        syncCloudWrite(deleteAutomatedTaskCloud(DEFAULT_PROPERTY_ID, id))
+      );
+    }
     notify('Task completati archiviati');
   };
 
   const handleAddDocument = (docData: Omit<PropertyDocument, 'id'>) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageDocuments), 'archiviare documenti')) {
+      return;
+    }
     const created: PropertyDocument = {
       ...docData,
       id: `doc-${Date.now()}`,
     };
     setDocuments((prev) => [created, ...prev]);
+    if (isCloudSyncActive) {
+      syncCloudWrite(upsertDocumentCloud(DEFAULT_PROPERTY_ID, created, false));
+    }
     notify(`Documento "${created.title}" archiviato`);
   };
 
   const handleUpdateDocument = (updated: PropertyDocument) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageDocuments), 'aggiornare documenti')) {
+      return;
+    }
     setDocuments((prev) =>
       prev.map((d) => (d.id === updated.id ? updated : d))
     );
+    if (isCloudSyncActive) {
+      syncCloudWrite(upsertDocumentCloud(DEFAULT_PROPERTY_ID, updated, true));
+    }
     notify(`Documento "${updated.referenceCode}" aggiornato`);
   };
 
   const handleDeleteDocument = (docId: string) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageRooms), 'eliminare documenti')) {
+      return;
+    }
     setDocuments((prev) => prev.filter((d) => d.id !== docId));
+    if (isCloudSyncActive) {
+      syncCloudWrite(deleteDocumentCloud(DEFAULT_PROPERTY_ID, docId));
+    }
     notify('Documento rimosso dall\'archivio');
   };
 
@@ -913,29 +1574,46 @@ const App: React.FC = () => {
   };
 
   const handleAddUpsellService = (service: Omit<UpsellServiceItem, 'id'>) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageUpsellCatalog), 'aggiungere servizi extra al catalogo')) {
+      return;
+    }
     const created: UpsellServiceItem = {
       ...service,
       id: `up-${Date.now()}`,
     };
     setUpsellServices((prev) => [created, ...prev]);
+    if (isCloudSyncActive) {
+      syncCloudWrite(createUpsellServiceCloud(DEFAULT_PROPERTY_ID, created));
+    }
     notify(`Servizio extra "${created.title}" aggiunto al catalogo`);
   };
 
   const handleToggleUpsellService = (serviceId: string) => {
-    setUpsellServices((prev) =>
-      prev.map((s) => (s.id === serviceId ? { ...s, active: !s.active } : s))
-    );
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageUpsellCatalog), 'modificare il catalogo servizi extra')) {
+      return;
+    }
     const target = upsellServices.find((s) => s.id === serviceId);
-    if (target) {
-      notify(
-        `"${target.title}" ${target.active ? 'sospeso' : 'attivato'} nel Portale Ospite`
+    if (!target) return;
+    const nextActive = !target.active;
+    setUpsellServices((prev) =>
+      prev.map((s) => (s.id === serviceId ? { ...s, active: nextActive } : s))
+    );
+    if (isCloudSyncActive) {
+      syncCloudWrite(
+        toggleUpsellServiceCloud(DEFAULT_PROPERTY_ID, serviceId, nextActive)
       );
     }
+    notify(
+      `"${target.title}" ${target.active ? 'sospeso' : 'attivato'} nel Portale Ospite`
+    );
   };
 
   const handleCreateUpsellOrder = (
     orderData: Omit<UpsellOrder, 'id' | 'createdAt' | 'status'>
   ) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageBookings), 'creare ordini extra')) {
+      return;
+    }
     const created: UpsellOrder = {
       ...orderData,
       id: `uo-${Date.now()}`,
@@ -943,6 +1621,9 @@ const App: React.FC = () => {
       createdAt: nowLabel(),
     };
     setUpsellOrders((prev) => [created, ...prev]);
+    if (isCloudSyncActive) {
+      syncCloudWrite(createUpsellOrderCloud(DEFAULT_PROPERTY_ID, created));
+    }
     const g = guests.find((item) => item.id === created.guestId);
     const guestLabel = g ? `${g.firstName} ${g.lastName}` : 'Ospite';
     dispatchPushNotification(
@@ -958,11 +1639,26 @@ const App: React.FC = () => {
     orderId: string,
     status: UpsellOrderStatus
   ) => {
+    if (!requireRolePermission(Boolean(currentPermissions?.canManageUpsellOrders), 'gestire gli ordini extra')) {
+      return;
+    }
     const target = upsellOrders.find((o) => o.id === orderId);
     if (!target) return;
+    if (
+      currentRole === 'housekeeping' &&
+      !(target.status === 'confirmed' && status === 'delivered')
+    ) {
+      notify('Il ruolo Housekeeping può solo segnare come consegnati gli ordini confermati');
+      return;
+    }
     setUpsellOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status } : o))
     );
+    if (isCloudSyncActive) {
+      syncCloudWrite(
+        updateUpsellOrderStatusCloud(DEFAULT_PROPERTY_ID, orderId, status)
+      );
+    }
 
     if (status === 'confirmed' && target.status !== 'confirmed') {
       const g = guests.find((item) => item.id === target.guestId);
@@ -981,6 +1677,9 @@ const App: React.FC = () => {
         dueAt: 'Prima dell’erogazione richiesta',
       };
       setAutomatedTasks((prev) => [newTask, ...prev]);
+      if (isCloudSyncActive && (!currentPermissions || currentPermissions.canManageBookings)) {
+        syncCloudWrite(createAutomatedTaskCloud(DEFAULT_PROPERTY_ID, newTask));
+      }
       notify(`Ordine extra confermato (€ ${target.totalEur}) · task creato per lo staff`);
       return;
     }
@@ -1006,6 +1705,89 @@ const App: React.FC = () => {
       'guest-portal'
     );
     notify('Self Check-in completato! Codici di accesso Smart sbloccati');
+  };
+
+  const handleCreateConciergeTask = (
+    taskPayload: Omit<AutomatedTask, 'id' | 'ruleId' | 'status' | 'createdAt'>
+  ) => {
+    const newTask: AutomatedTask = {
+      ...taskPayload,
+      id: `task-concierge-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      ruleId: 'concierge-live-ai',
+      status: 'pending',
+      createdAt: nowLabel(),
+    };
+    setAutomatedTasks((prev) => [newTask, ...prev]);
+    if (isCloudSyncActive && (!currentPermissions || currentPermissions.canManageBookings)) {
+      syncCloudWrite(createAutomatedTaskCloud(DEFAULT_PROPERTY_ID, newTask));
+    }
+    dispatchPushNotification(
+      `Richiesta Concierge AI — ${newTask.targetLabel}`,
+      newTask.title,
+      'checkin',
+      'automation'
+    );
+  };
+
+  const handleImportExternalBooking = (event: ExternalICalEvent) => {
+    if (
+      !requireRolePermission(
+        Boolean(currentPermissions?.canManageBookings),
+        'importare prenotazioni OTA nel PMS'
+      )
+    ) {
+      return;
+    }
+    const cleanGuestTitle = event.summary
+      .replace(/^(Booking\.com|Airbnb|Vrbo|Expedia)\s*[—–-]\s*/i, '')
+      .replace(/\(.*?\)/g, '')
+      .trim();
+    const nameParts = cleanGuestTitle.split(/\s+/).filter(Boolean);
+    const firstName = nameParts[0] || OTA_PROVIDER_META[event.provider].shortLabel;
+    const lastName = nameParts.slice(1).join(' ') || 'Ospite OTA';
+
+    const newGuest: Guest = {
+      id: `g-ota-${Date.now()}`,
+      firstName,
+      lastName,
+      email: `${firstName.toLowerCase().replace(/[^a-z0-9]/g, '')}.${event.provider}@ospite-ota.it`,
+      phone: '+39 000 0000000',
+      city: OTA_PROVIDER_META[event.provider].label,
+      totalStays: 1,
+      notes: `Importato da ${OTA_PROVIDER_META[event.provider].label} (UID: ${event.uid})`,
+    };
+
+    const room = rooms.find((r) => r.id === event.roomId);
+    const nights = calculateNights(event.checkIn, event.checkOut);
+    const createdBooking: Booking = {
+      id: `b-ota-${Date.now()}`,
+      roomId: event.roomId,
+      guestId: newGuest.id,
+      checkIn: event.checkIn,
+      checkOut: event.checkOut,
+      guestsCount: Math.min(2, room?.maxGuests ?? 2),
+      totalPrice: nights * (room?.price ?? 90),
+      status: 'confirmed',
+    };
+
+    setGuests((prev) => [newGuest, ...prev]);
+    setBookings((prev) => [createdBooking, ...prev]);
+    setExternalIcalEvents((prev) =>
+      prev.map((ev) =>
+        ev.id === event.id ? { ...ev, importedAsBookingId: createdBooking.id } : ev
+      )
+    );
+    if (isCloudSyncActive) {
+      syncCloudWrite(createGuestCloud(DEFAULT_PROPERTY_ID, newGuest));
+      syncCloudWrite(createBookingCloud(DEFAULT_PROPERTY_ID, createdBooking));
+    }
+    dispatchPushNotification(
+      `Prenotazione OTA importata — Camera ${event.roomId}`,
+      `${firstName} ${lastName} (${OTA_PROVIDER_META[event.provider].label}) · ${event.checkIn} → ${event.checkOut}`,
+      'booking',
+      'bookings'
+    );
+    notify(`Prenotazione ${OTA_PROVIDER_META[event.provider].label} importata nel PMS`);
   };
 
   const renderContent = () => {
@@ -1086,6 +1868,51 @@ const App: React.FC = () => {
             propertyAddress={propertyLocation.address}
             onOpenNewBooking={openNewBookingModal}
             onUpdateBooking={handleUpdateBooking}
+            onNotify={notify}
+          />
+        );
+      case 'channel-manager':
+        return (
+          <ChannelManagerICal
+            rooms={rooms}
+            bookings={bookings}
+            guests={guests}
+            propertyName={propertyLocation.name}
+            propertyAddress={propertyLocation.address}
+            connections={icalConnections}
+            onUpdateConnections={setIcalConnections}
+            externalEvents={externalIcalEvents}
+            onUpdateExternalEvents={setExternalIcalEvents}
+            syncLogs={channelSyncLogs}
+            onUpdateSyncLogs={setChannelSyncLogs}
+            onUpdateBooking={handleUpdateBooking}
+            onImportExternalBooking={handleImportExternalBooking}
+            onOverbookingDetected={(count, summary) =>
+              dispatchPushNotification(
+                `Allerta Overbooking (${count})`,
+                summary,
+                'security',
+                'channel-manager'
+              )
+            }
+            onNotify={notify}
+          />
+        );
+      case 'housekeeping-iot':
+        return (
+          <HousekeepingDomoticsHub
+            rooms={rooms}
+            bookings={bookings}
+            housekeepingStates={housekeepingStates}
+            onUpdateHousekeepingStates={setHousekeepingStates}
+            linenStock={linenStock}
+            onUpdateLinenStock={setLinenStock}
+            domoticsStates={domoticsStates}
+            onUpdateDomoticsStates={setDomoticsStates}
+            energyRules={energyRules}
+            onUpdateEnergyRules={setEnergyRules}
+            onUpdateRoomStatus={handleUpdateRoomStatus}
+            onCreateMaintenanceTicket={handleAddMaintenanceTicket}
             onNotify={notify}
           />
         );
@@ -1202,7 +2029,7 @@ const App: React.FC = () => {
         return (
           <PropertyMap
             propertyLocation={propertyLocation}
-            onUpdatePropertyLocation={setPropertyLocation}
+            onUpdatePropertyLocation={handleUpdatePropertyLocation}
             onNotify={notify}
           />
         );
@@ -1343,6 +2170,19 @@ const App: React.FC = () => {
             onNotify={notify}
           />
         );
+      case 'concierge-inbox':
+        return (
+          <ConciergeInboxHub
+            threads={inboxThreads}
+            onUpdateThreads={setInboxThreads}
+            rooms={rooms}
+            upsellServices={upsellServices}
+            propertyLocation={propertyLocation}
+            aiApiConfig={aiApiConfig}
+            onCreateOperationalTask={handleCreateConciergeTask}
+            onNotify={notify}
+          />
+        );
       case 'ai-api-config':
         return (
           <AIApiSettings
@@ -1350,6 +2190,28 @@ const App: React.FC = () => {
             onUpdateConfig={setAiApiConfig}
             onNavigateTab={setActiveTab}
             onNotify={notify}
+          />
+        );
+      case 'team-cloud':
+        return (
+          <TeamCloudAccess
+            firebaseUser={firebaseUser}
+            cloudAuthState={cloudAuthState}
+            currentRole={currentRole}
+            propertyName={propertyLocation.name}
+            propertySeeded={propertySeeded}
+            members={cloudMembers}
+            invites={cloudInvites}
+            signingIn={signingIn}
+            seedingCloud={seedingCloud}
+            onSignInGoogle={handleSignInGoogle}
+            onSignOut={handleSignOut}
+            onRetryBootstrap={handleRetryBootstrap}
+            onSeedCloudData={handleSeedCloudData}
+            onInviteMember={handleInviteMember}
+            onUpdateMember={handleUpdateMember}
+            onRemoveMember={handleRemoveMember}
+            onRevokeInvite={handleRevokeInvite}
           />
         );
       default:
@@ -1379,6 +2241,16 @@ const App: React.FC = () => {
   ).length;
   const pendingUpsellOrdersCount = upsellOrders.filter(
     (o) => o.status === 'pending'
+  ).length;
+  const unreadInboxCount = inboxThreads.filter((t) => t.unread).length;
+  const overbookingConflictsCount = detectOverbookingConflicts(
+    rooms,
+    bookings,
+    guests,
+    externalIcalEvents
+  ).length;
+  const pendingCleaningCount = housekeepingStates.filter(
+    (h) => h.stage !== 'ready'
   ).length;
   const availableRoomsCount = rooms.filter((r) => r.status === 'available').length;
 
@@ -1478,6 +2350,10 @@ const App: React.FC = () => {
         pendingTasksCount={pendingTasksCount}
         pendingDocumentsCount={pendingDocumentsCount}
         pendingUpsellOrdersCount={pendingUpsellOrdersCount}
+        unreadInboxCount={unreadInboxCount}
+        overbookingConflictsCount={overbookingConflictsCount}
+        pendingCleaningCount={pendingCleaningCount}
+        allowedTabs={currentPermissions?.allowedTabs}
       />
 
       <div
@@ -1541,6 +2417,33 @@ const App: React.FC = () => {
               resolvedTheme={resolvedTheme}
               onSelectPreference={handleSelectThemePreference}
             />
+
+            {/* Cloud DB & Multi-Role Account Button */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('team-cloud')}
+              title="Team, Ruoli & Database Cloud"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 btn-tactile ${
+                cloudAuthState === 'ready' && currentRole
+                  ? 'text-indigo-700 bg-indigo-50/90 border-indigo-200/80 hover:bg-indigo-100/80'
+                  : 'text-slate-700 bg-white border-slate-200/80 hover:bg-slate-100'
+              }`}
+            >
+              <ShieldCheckIcon className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {cloudAuthState === 'ready' && currentRole
+                  ? ROLE_META[currentRole].shortLabel
+                  : cloudAuthState === 'unauthorized'
+                    ? 'In attesa invito'
+                    : 'Accedi Cloud'}
+              </span>
+              {cloudAuthState === 'ready' && propertySeeded && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"
+                  aria-label="Sincronizzazione Firestore attiva"
+                />
+              )}
+            </button>
 
             {/* Notification Center Bell */}
             <div className="relative">
@@ -1649,14 +2552,16 @@ const App: React.FC = () => {
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => openNewBookingModal()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 shadow-sm shadow-indigo-600/20 whitespace-nowrap shrink-0 btn-tactile focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1"
-            >
-              <PlusIcon className="w-3.5 h-3.5" />
-              <span>Nuova Prenotazione</span>
-            </button>
+            {(!currentPermissions || currentPermissions.canManageBookings) && (
+              <button
+                type="button"
+                onClick={() => openNewBookingModal()}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 shadow-sm shadow-indigo-600/20 whitespace-nowrap shrink-0 btn-tactile focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1"
+              >
+                <PlusIcon className="w-3.5 h-3.5" />
+                <span>Nuova Prenotazione</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -1812,6 +2717,7 @@ const App: React.FC = () => {
         onWriteEmailForGuest={handleWriteEmailForGuest}
         resolvedTheme={resolvedTheme}
         onSetThemePreference={handleSelectThemePreference}
+        allowedTabs={currentPermissions?.allowedTabs}
       />
 
       <OfflineIndicator />

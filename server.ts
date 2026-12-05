@@ -1,7 +1,18 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  FunctionDeclaration,
+  GoogleGenAI,
+  LiveServerMessage,
+  Modality,
+  Type,
+} from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,6 +33,70 @@ function getAiClient(): GoogleGenAI {
     },
   });
 }
+
+// Dedicated module-scope Live API client strictly using apiVersion: 'v1beta'
+let cachedLiveAi: GoogleGenAI | null = null;
+function getLiveAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY non configurata nelle variabili d\'ambiente del server.');
+  }
+  if (!cachedLiveAi) {
+    cachedLiveAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedLiveAi;
+}
+
+const CONCIERGE_TASK_TOOL: FunctionDeclaration = {
+  name: 'create_concierge_task',
+  description:
+    'Registra una richiesta operativa o un servizio extra richiesto dall\'ospite o dallo staff nella coda task del B&B (es. transfer aeroporto, culla, pulizie extra, late check-out, prenotazione ristorante).',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      title: {
+        type: Type.STRING,
+        description: 'Titolo breve e operativo del task in italiano (max 100 caratteri)',
+      },
+      roomId: {
+        type: Type.STRING,
+        description: 'ID camera se noto (es. 101, 102, 201) oppure stringa vuota',
+      },
+      category: {
+        type: Type.STRING,
+        description: 'Uno tra: cleaning, communication, maintenance, security',
+      },
+      dueAt: {
+        type: Type.STRING,
+        description: 'Scadenza breve in italiano (es. Oggi ore 15:00, Prima dell\'arrivo)',
+      },
+    },
+    required: ['title', 'category'],
+  },
+};
+
+const ALLOWED_LIVE_VOICES = new Set(['Zephyr', 'Kore', 'Puck', 'Charon', 'Fenrir']);
+const ALLOWED_TRANSLATE_LANGS = new Set([
+  'it',
+  'en',
+  'de',
+  'fr',
+  'es',
+  'pt',
+  'nl',
+  'ja',
+  'zh',
+  'ar',
+  'ru',
+]);
 
 interface SanitizedAiConfig {
   tone: string;
@@ -106,6 +181,8 @@ async function startServer() {
         { id: 'executiveInsights', path: '/api/gemini/executive-insights', label: 'Dashboard AI Insight' },
         { id: 'invoiceComposer', path: '/api/gemini/compose-invoice', label: 'Composizione Fattura AI' },
         { id: 'occupancyForecast', path: '/api/gemini/occupancy-forecast', label: 'Previsione Occupazione AI' },
+        { id: 'inboxAnalyze', path: '/api/gemini/inbox-analyze', label: 'Inbox Omnicanale Multilingua' },
+        { id: 'liveConcierge', path: '/api/live-concierge', label: 'Concierge AI Vocale Live' },
       ],
     });
   });
@@ -784,6 +861,541 @@ ${JSON.stringify(availableServices, null, 2)}`,
     }
   });
 
+  app.post('/api/gemini/inbox-analyze', async (req, res) => {
+    try {
+      const {
+        channel,
+        guestName,
+        roomLabel,
+        stayWindow,
+        conversationHistory,
+        latestMessage,
+        propertyContext,
+        aiConfig,
+      } = req.body ?? {};
+
+      if (!latestMessage || typeof latestMessage !== 'string') {
+        res.status(400).json({ error: 'Messaggio ospite mancante per l\'analisi multilingua.' });
+        return;
+      }
+
+      const directive = buildAiDirective(aiConfig);
+      const ai = getAiClient();
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Sei il Concierge Omnicanale Multilingua di "${propertyContext?.propertyName || 'Villa Alba Marina B&B'}" (${propertyContext?.propertyAddress || 'Polignano a Mare'}).
+Analizza questo messaggio ricevuto sul canale "${String(channel || 'whatsapp')}":
+- Ospite: ${String(guestName || 'Ospite')}
+- Camera / Soggiorno: ${String(roomLabel || 'Da confermare')} (${String(stayWindow || 'N/D')})
+- Informazioni struttura e servizi extra disponibili: ${JSON.stringify(propertyContext || {}, null, 2)}
+${Array.isArray(conversationHistory) && conversationHistory.length > 0 ? `- Cronologia recente:\n${conversationHistory.slice(-6).map((m: { sender?: string; text?: string }) => `[${m.sender}]: ${m.text}`).join('\n')}\n` : ''}
+- Ultimo messaggio ospite da analizzare:
+"${latestMessage.trim().slice(0, 2000)}"
+
+Compiti richiesti:
+1. Rileva automaticamente lingua (codice ISO-639-1 a 2 lettere e nome lingua in italiano).
+2. Traduci fedelmente il messaggio in italiano (se è già in italiano, riportalo pulito).
+3. Classifica intento, urgenza e sentiment.
+4. Redigi una risposta pronta da inviare nella STESSA LINGUA NATIVA dell'ospite (replyInGuestLanguage), coerente con il canale (${String(channel || 'whatsapp')}) e i servizi/prezzi reali della struttura.
+5. Fornisci la traduzione fedele in italiano della tua risposta (replyItalianPreview) così lo staff sa esattamente cosa invierà.
+6. Se l'ospite chiede un'azione operativa (transfer, culla, early check-in, colazione speciale, pulizie, guasto), compila suggestedTask; altrimenti lascia suggestedTaskTitle vuoto "".`,
+        config: {
+          systemInstruction: `Rispondi esclusivamente con JSON valido conforme allo schema. Sii caloroso, preciso e conciso, evitando formule robotiche. ${directive}`,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              detectedLanguageCode: {
+                type: Type.STRING,
+                description: 'Codice ISO a 2 lettere (es. en, de, fr, es, it, ja)',
+              },
+              detectedLanguageName: {
+                type: Type.STRING,
+                description: 'Nome lingua in italiano (es. Inglese, Tedesco, Francese, Spagnolo, Italiano)',
+              },
+              italianTranslation: {
+                type: Type.STRING,
+                description: 'Traduzione naturale e fedele in italiano del messaggio dell\'ospite',
+              },
+              intent: {
+                type: Type.STRING,
+                description: 'Uno tra: booking_inquiry, checkin_info, upsell_request, complaint, local_tips, general',
+              },
+              urgency: {
+                type: Type.STRING,
+                description: 'Uno tra: low, medium, high',
+              },
+              sentiment: {
+                type: Type.STRING,
+                description: 'Uno tra: positive, neutral, negative',
+              },
+              summaryIt: {
+                type: Type.STRING,
+                description: 'Sintesi operativa in italiano in 1 frase breve',
+              },
+              replyInGuestLanguage: {
+                type: Type.STRING,
+                description: 'Risposta professionale pronta all\'invio nella stessa lingua dell\'ospite',
+              },
+              replyItalianPreview: {
+                type: Type.STRING,
+                description: 'Traduzione in italiano della risposta generata per revisione staff',
+              },
+              suggestedTaskTitle: {
+                type: Type.STRING,
+                description: 'Titolo task operativo in italiano se necessario, altrimenti stringa vuota',
+              },
+              suggestedTaskCategory: {
+                type: Type.STRING,
+                description: 'Uno tra: cleaning, communication, maintenance, security',
+              },
+            },
+          },
+        },
+      });
+
+      const raw = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Errore nell\'analisi multilingua dell\'inbox.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.post('/api/gemini/inbox-translate', async (req, res) => {
+    try {
+      const { textIt, targetLanguageName, targetLanguageCode, channel, guestName, aiConfig } =
+        req.body ?? {};
+      if (!textIt || typeof textIt !== 'string') {
+        res.status(400).json({ error: 'Testo in italiano mancante per la traduzione.' });
+        return;
+      }
+
+      const directive = buildAiDirective(aiConfig);
+      const ai = getAiClient();
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Traduci il seguente messaggio dello staff di un boutique B&B italiano per l'ospite ${String(guestName || 'Ospite')} sul canale "${String(channel || 'whatsapp')}".
+Lingua di destinazione: ${String(targetLanguageName || 'Inglese')} (${String(targetLanguageCode || 'en')}).
+Testo originale dello staff in italiano:
+"${textIt.trim().slice(0, 2000)}"`,
+        config: {
+          systemInstruction: `Rispondi esclusivamente con JSON valido. Traduci in modo idiomatico, naturale ed elegante per l'ospitalità senza aggiungere promesse non presenti nel testo originale. ${directive}`,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              translatedText: {
+                type: Type.STRING,
+                description: 'Messaggio tradotto nella lingua di destinazione pronto per l\'invio',
+              },
+              backTranslationIt: {
+                type: Type.STRING,
+                description: 'Breve verifica di senso in italiano',
+              },
+            },
+          },
+        },
+      });
+
+      const raw = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Errore nella traduzione del messaggio.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  // =========================================================================
+  // Channel Manager iCal Bidirezionale (Proxy sicuro + Export Live .ics)
+  // =========================================================================
+  const ICAL_FEED_TOKEN =
+    process.env.ICAL_FEED_SECRET?.trim() || crypto.randomBytes(16).toString('hex');
+  const publishedRoomIcalFeeds = new Map<
+    string,
+    { ics: string; updatedAt: string; eventCount: number }
+  >();
+
+  const isPrivateOrReservedIpv4 = (ip: string): boolean => {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 169 && b === 254) return true; // Link-local / Cloud Metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 192 && b === 0) return true;
+    if (a >= 224) return true; // Multicast & reserved
+    return false;
+  };
+
+  const isPrivateOrReservedIp = (ip: string): boolean => {
+    const normalized = ip.trim().toLowerCase();
+    if (net.isIPv4(normalized)) {
+      return isPrivateOrReservedIpv4(normalized);
+    }
+    if (net.isIPv6(normalized)) {
+      if (normalized === '::1' || normalized === '::') return true;
+      if (normalized.startsWith('::ffff:')) {
+        const mapped = normalized.slice(7);
+        if (net.isIPv4(mapped)) return isPrivateOrReservedIpv4(mapped);
+      }
+      if (
+        normalized.startsWith('fc') ||
+        normalized.startsWith('fd') ||
+        normalized.startsWith('fe8') ||
+        normalized.startsWith('fe9') ||
+        normalized.startsWith('fea') ||
+        normalized.startsWith('feb') ||
+        normalized.startsWith('ff')
+      ) {
+        return true;
+      }
+      return false;
+    }
+    return true;
+  };
+
+  const validateExternalICalUrl = async (rawUrl: string): Promise<URL> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl.trim());
+    } catch {
+      throw new Error('URL iCal non valido. Inserisci un indirizzo HTTPS completo.');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error('Per sicurezza sono consentiti esclusivamente feed iCal su protocollo HTTPS.');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('URL con credenziali incorporate non consentito.');
+    }
+    if (parsed.port && parsed.port !== '443') {
+      throw new Error('Sono consentite solo connessioni sulla porta HTTPS standard (443).');
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      !host.includes('.')
+    ) {
+      throw new Error('Host non valido o riservato alla rete locale.');
+    }
+    if (net.isIP(host)) {
+      if (isPrivateOrReservedIp(host)) {
+        throw new Error('Indirizzo IP privato o riservato non consentito.');
+      }
+    } else {
+      const addresses = await dns.lookup(host, { all: true });
+      if (!addresses.length || addresses.some((entry) => isPrivateOrReservedIp(entry.address))) {
+        throw new Error('Il dominio del feed risolve verso una rete privata non consentita.');
+      }
+    }
+    return parsed;
+  };
+
+  const fetchVerifiedICalText = async (initialUrl: string): Promise<string> => {
+    let currentUrl = await validateExternalICalUrl(initialUrl);
+    const MAX_REDIRECTS = 2;
+    const MAX_BYTES = 1_048_576;
+
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const response = await fetch(currentUrl.toString(), {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          Accept: 'text/calendar, text/plain;q=0.9',
+          'User-Agent': 'BBManagerPro-iCalSync/1.0',
+        },
+      });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location || hop === MAX_REDIRECTS) {
+          throw new Error('Troppi reindirizzamenti dal server del calendario esterno.');
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        currentUrl = await validateExternalICalUrl(nextUrl);
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Il server del canale ha risposto con stato HTTP ${response.status}.`);
+      }
+
+      const contentLengthHeader = response.headers.get('content-length');
+      if (contentLengthHeader && Number(contentLengthHeader) > MAX_BYTES) {
+        throw new Error('Il file iCal remoto supera il limite massimo di 1 MB.');
+      }
+
+      const reader = response.body?.getReader();
+      if (!reader) {
+        const text = await response.text();
+        if (text.length > MAX_BYTES) {
+          throw new Error('Il file iCal remoto supera il limite massimo di 1 MB.');
+        }
+        return text;
+      }
+
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_BYTES) {
+            reader.cancel().catch(() => undefined);
+            throw new Error('Il file iCal remoto supera il limite massimo di 1 MB.');
+          }
+          chunks.push(value);
+        }
+      }
+      return Buffer.concat(chunks).toString('utf8');
+    }
+
+    throw new Error('Impossibile completare la sincronizzazione del calendario esterno.');
+  };
+
+  const normalizeIcalDateValue = (rawVal: string): string | null => {
+    const cleaned = rawVal.trim();
+    const match = cleaned.match(/^(\d{4})(\d{2})(\d{2})/);
+    if (!match) return null;
+    const [, y, m, d] = match;
+    const year = Number(y);
+    const month = Number(m);
+    const day = Number(d);
+    if (month < 1 || month > 12 || day < 1 || day > 31 || year < 2000 || year > 2100) {
+      return null;
+    }
+    return `${y}-${m}-${d}`;
+  };
+
+  const addOneDayIso = (isoDate: string): string => {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + 1));
+    return dt.toISOString().slice(0, 10);
+  };
+
+  const unescapeIcalValue = (val: string): string =>
+    val
+      .replace(/\\n/gi, ' ')
+      .replace(/\\,/g, ',')
+      .replace(/\\;/g, ';')
+      .replace(/\\\\/g, '\\')
+      .trim();
+
+  const parseIcalEventsServer = (icsText: string) => {
+    if (!icsText.includes('BEGIN:VCALENDAR')) {
+      throw new Error('Il contenuto ricevuto non è un calendario iCal (RFC 5545) valido.');
+    }
+    const unfolded = icsText
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/\n[ \t]/g, '');
+
+    const lines = unfolded.split('\n');
+    const events: {
+      uid: string;
+      summary: string;
+      description: string;
+      checkIn: string;
+      checkOut: string;
+    }[] = [];
+
+    let inEvent = false;
+    let uid = '';
+    let summary = '';
+    let description = '';
+    let status = '';
+    let dtStart = '';
+    let dtEnd = '';
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (line === 'BEGIN:VEVENT') {
+        inEvent = true;
+        uid = '';
+        summary = '';
+        description = '';
+        status = '';
+        dtStart = '';
+        dtEnd = '';
+        continue;
+      }
+      if (line === 'END:VEVENT' && inEvent) {
+        inEvent = false;
+        if (status.toUpperCase() === 'CANCELLED') continue;
+        const checkIn = normalizeIcalDateValue(dtStart);
+        if (!checkIn) continue;
+        let checkOut = normalizeIcalDateValue(dtEnd) ?? addOneDayIso(checkIn);
+        if (checkOut <= checkIn) {
+          checkOut = addOneDayIso(checkIn);
+        }
+        events.push({
+          uid: (uid || `evt-${checkIn}-${checkOut}-${events.length}`).slice(0, 160),
+          summary: (unescapeIcalValue(summary) || 'Prenotazione OTA').slice(0, 140),
+          description: unescapeIcalValue(description).slice(0, 280),
+          checkIn,
+          checkOut,
+        });
+        continue;
+      }
+      if (!inEvent) continue;
+
+      const colonIdx = line.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const keyPart = line.slice(0, colonIdx).toUpperCase();
+      const valPart = line.slice(colonIdx + 1);
+      const baseKey = keyPart.split(';')[0];
+
+      if (baseKey === 'UID') uid = valPart.trim();
+      else if (baseKey === 'SUMMARY') summary = valPart;
+      else if (baseKey === 'DESCRIPTION') description = valPart;
+      else if (baseKey === 'STATUS') status = valPart.trim();
+      else if (baseKey === 'DTSTART') dtStart = valPart.trim();
+      else if (baseKey === 'DTEND') dtEnd = valPart.trim();
+    }
+
+    return events;
+  };
+
+  app.get('/api/ical/feed-info', (_req, res) => {
+    const publishedRooms = Array.from(publishedRoomIcalFeeds.entries()).map(
+      ([roomId, meta]) => ({
+        roomId,
+        updatedAt: meta.updatedAt,
+        eventCount: meta.eventCount,
+        feedPath: `/api/ical/export/${encodeURIComponent(roomId)}.ics?token=${ICAL_FEED_TOKEN}`,
+      })
+    );
+    res.json({
+      token: ICAL_FEED_TOKEN,
+      publishedRooms,
+    });
+  });
+
+  app.post('/api/ical/publish', (req, res) => {
+    try {
+      const { roomId, icsContent, eventCount } = req.body ?? {};
+      const safeRoomId = typeof roomId === 'string' ? roomId.trim() : '';
+      if (!/^[a-zA-Z0-9_-]{1,32}$/.test(safeRoomId)) {
+        res.status(400).json({ error: 'Identificativo camera non valido.' });
+        return;
+      }
+      if (
+        typeof icsContent !== 'string' ||
+        !icsContent.includes('BEGIN:VCALENDAR') ||
+        icsContent.length > 524_288
+      ) {
+        res.status(400).json({ error: 'Payload calendario iCal non valido o troppo grande.' });
+        return;
+      }
+
+      const updatedAt = new Date().toISOString();
+      publishedRoomIcalFeeds.set(safeRoomId, {
+        ics: icsContent,
+        updatedAt,
+        eventCount: Number.isFinite(Number(eventCount)) ? Number(eventCount) : 0,
+      });
+
+      res.json({
+        ok: true,
+        roomId: safeRoomId,
+        updatedAt,
+        feedPath: `/api/ical/export/${encodeURIComponent(safeRoomId)}.ics?token=${ICAL_FEED_TOKEN}`,
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Errore nella pubblicazione del feed iCal.';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/ical/export/:roomFile', (req, res) => {
+    const rawFile = String(req.params.roomFile || '');
+    const roomId = rawFile.endsWith('.ics') ? rawFile.slice(0, -4) : rawFile;
+    if (!/^[a-zA-Z0-9_-]{1,32}$/.test(roomId)) {
+      res.status(400).type('text/plain').send('Invalid room calendar identifier');
+      return;
+    }
+
+    const providedToken = typeof req.query.token === 'string' ? req.query.token : '';
+    const expectedBuf = Buffer.from(ICAL_FEED_TOKEN, 'utf8');
+    const providedBuf = Buffer.from(providedToken, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      res.status(403).type('text/plain').send('Unauthorized iCal feed token');
+      return;
+    }
+
+    const stored = publishedRoomIcalFeeds.get(roomId);
+    const body =
+      stored?.ics ??
+      [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//B&B Manager Pro//Channel Manager 1.0//IT',
+        'CALSCALE:GREGORIAN',
+        'METHOD:PUBLISH',
+        `X-WR-CALNAME:Camera ${roomId}`,
+        'END:VCALENDAR',
+        '',
+      ].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `inline; filename="camera-${roomId}.ics"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-cache, max-age=0');
+    res.send(body);
+  });
+
+  app.post('/api/ical/fetch', async (req, res) => {
+    try {
+      const { url, rawIcs } = req.body ?? {};
+      let icsSource = '';
+
+      if (typeof rawIcs === 'string' && rawIcs.trim().length > 0) {
+        if (rawIcs.length > 1_048_576) {
+          res.status(400).json({ error: 'Contenuto iCal troppo grande (max 1 MB).' });
+          return;
+        }
+        icsSource = rawIcs;
+      } else if (typeof url === 'string' && url.trim().length > 0) {
+        icsSource = await fetchVerifiedICalText(url);
+      } else {
+        res.status(400).json({ error: 'Fornisci un URL HTTPS iCal oppure un contenuto .ics.' });
+        return;
+      }
+
+      const events = parseIcalEventsServer(icsSource);
+      res.json({
+        ok: true,
+        events,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Errore nella lettura o analisi del feed iCal.';
+      res.status(400).json({ ok: false, error: message });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -799,7 +1411,268 @@ ${JSON.stringify(availableServices, null, 2)}`,
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (request, socket, head) => {
+    const reqUrl = request.url ?? '';
+    if (reqUrl.startsWith('/api/live-concierge')) {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
+  });
+
+  wss.on('connection', (clientWs: WebSocket) => {
+    let liveSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
+    let activeMode: 'concierge' | 'interpreter' = 'concierge';
+    let closed = false;
+
+    const safeSend = (payload: Record<string, unknown>) => {
+      if (!closed && clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify(payload));
+      }
+    };
+
+    const closeLiveSession = () => {
+      if (liveSession) {
+        try {
+          liveSession.close();
+        } catch {
+          // Ignore already-closed live session errors
+        }
+        liveSession = null;
+      }
+    };
+
+    clientWs.on('message', async (rawData) => {
+      try {
+        const msg = JSON.parse(rawData.toString()) as {
+          type?: string;
+          mode?: 'concierge' | 'interpreter';
+          voiceName?: string;
+          targetLanguageCode?: string;
+          propertyContext?: Record<string, unknown>;
+          data?: string;
+          text?: string;
+        };
+
+        if (msg.type === 'start') {
+          closeLiveSession();
+          activeMode = msg.mode === 'interpreter' ? 'interpreter' : 'concierge';
+          const safeVoice =
+            msg.voiceName && ALLOWED_LIVE_VOICES.has(msg.voiceName)
+              ? msg.voiceName
+              : 'Zephyr';
+          const safeTargetLang =
+            msg.targetLanguageCode && ALLOWED_TRANSLATE_LANGS.has(msg.targetLanguageCode)
+              ? msg.targetLanguageCode
+              : 'en';
+
+          const liveAi = getLiveAiClient();
+
+          if (activeMode === 'interpreter') {
+            liveSession = await liveAi.live.connect({
+              model: 'gemini-4-live-translate',
+              config: {
+                responseModalities: [Modality.AUDIO],
+                inputAudioTranscription: {},
+                outputAudioTranscription: {},
+                translationConfig: {
+                  targetLanguageCode: safeTargetLang,
+                  echoTargetLanguage: false,
+                },
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: safeVoice },
+                  },
+                },
+              },
+              callbacks: {
+                onopen: () => {
+                  safeSend({ type: 'ready', mode: 'interpreter', targetLanguageCode: safeTargetLang });
+                },
+                onmessage: (message: LiveServerMessage) => {
+                  const content = message.serverContent;
+                  if (content?.inputTranscription?.text) {
+                    safeSend({ type: 'inputTranscript', text: content.inputTranscription.text });
+                  }
+                  if (content?.outputTranscription?.text) {
+                    safeSend({ type: 'outputTranscript', text: content.outputTranscription.text });
+                  }
+                  for (const part of content?.modelTurn?.parts ?? []) {
+                    if (part.inlineData?.data) {
+                      safeSend({ type: 'audio', data: part.inlineData.data });
+                    }
+                  }
+                  if (content?.interrupted) {
+                    safeSend({ type: 'interrupted' });
+                  }
+                  if (content?.turnComplete) {
+                    safeSend({ type: 'turnComplete' });
+                  }
+                },
+                onerror: (err: unknown) => {
+                  const errMsg =
+                    err && typeof err === 'object' && 'message' in err
+                      ? String((err as { message: unknown }).message)
+                      : 'Errore connessione Gemini Live Translate.';
+                  safeSend({ type: 'error', message: errMsg });
+                },
+                onclose: () => {
+                  safeSend({ type: 'closed' });
+                },
+              },
+            });
+          } else {
+            const ctx = msg.propertyContext ?? {};
+            const propertyName = String(ctx.propertyName || 'Villa Alba Marina B&B');
+            const propertyAddress = String(
+              ctx.propertyAddress || 'Via S. Vito 14, Polignano a Mare (BA)'
+            );
+            const roomsSummary = Array.isArray(ctx.rooms)
+              ? (ctx.rooms as Array<{ id?: string; name?: string; price?: number; status?: string }>)
+                  .slice(0, 10)
+                  .map((r) => `${r.id} ${r.name} (€${r.price}/notte, stato: ${r.status})`)
+                  .join('; ')
+              : 'Camere vista mare e suite boutique';
+            const upsellsSummary = Array.isArray(ctx.upsellServices)
+              ? (ctx.upsellServices as Array<{ title?: string; priceEur?: number }>)
+                  .slice(0, 8)
+                  .map((u) => `${u.title} (€${u.priceEur})`)
+                  .join('; ')
+              : 'Transfer aeroporto, colazione in camera, giro in barca';
+
+            const systemInstruction = `Sei il Concierge AI Vocale Live di "${propertyName}" situato a ${propertyAddress}.
+Parla con voce naturale, calorosa, concisa ed elegante in stile boutique hotel italiano.
+Regola multilingua fondamentale: rispondi SEMPRE nella stessa lingua parlata dal tuo interlocutore (Italiano, Inglese, Francese, Tedesco, Spagnolo, Giapponese o altra lingua).
+Informazioni operative aggiornate della struttura:
+- Camere e stato live: ${roomsSummary}
+- Servizi extra prenotabili: ${upsellsSummary}
+- Check-in standard: 15:00-20:00 (self check-in smart 24h con codice cancello 1234# dopo verifica documento), Check-out entro le 10:30, Colazione terrazza 08:00-10:00.
+Se l'ospite o lo staff chiede di fissare una pulizia, un transfer, una culla, un late check-out o qualsiasi azione operativa, chiama lo strumento "create_concierge_task" e conferma a voce in modo naturale.`;
+
+            liveSession = await liveAi.live.connect({
+              model: 'gemini-4-live',
+              config: {
+                responseModalities: [Modality.AUDIO],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: safeVoice },
+                  },
+                },
+                inputAudioTranscription: {},
+                outputAudioTranscription: {},
+                tools: [{ functionDeclarations: [CONCIERGE_TASK_TOOL] }],
+                systemInstruction,
+              },
+              callbacks: {
+                onopen: () => {
+                  safeSend({ type: 'ready', mode: 'concierge', voiceName: safeVoice });
+                },
+                onmessage: (message: LiveServerMessage) => {
+                  const content = message.serverContent;
+                  if (content?.inputTranscription?.text) {
+                    safeSend({ type: 'inputTranscript', text: content.inputTranscription.text });
+                  }
+                  if (content?.outputTranscription?.text) {
+                    safeSend({ type: 'outputTranscript', text: content.outputTranscription.text });
+                  }
+                  for (const part of content?.modelTurn?.parts ?? []) {
+                    if (part.inlineData?.data) {
+                      safeSend({ type: 'audio', data: part.inlineData.data });
+                    }
+                  }
+                  for (const call of message.toolCall?.functionCalls ?? []) {
+                    if (call.name === 'create_concierge_task') {
+                      const args = (call.args ?? {}) as Record<string, unknown>;
+                      safeSend({
+                        type: 'toolAction',
+                        name: call.name,
+                        args: {
+                          title: String(args.title || 'Richiesta Concierge Vocale'),
+                          roomId: args.roomId ? String(args.roomId) : '',
+                          category: String(args.category || 'communication'),
+                          dueAt: String(args.dueAt || 'Oggi'),
+                        },
+                      });
+                      liveSession?.sendToolResponse({
+                        functionResponses: [
+                          {
+                            id: call.id,
+                            name: call.name,
+                            response: {
+                              ok: true,
+                              result: 'Task registrato con successo nella coda operativa del B&B.',
+                            },
+                          },
+                        ],
+                      });
+                    }
+                  }
+                  if (content?.interrupted) {
+                    safeSend({ type: 'interrupted' });
+                  }
+                  if (content?.turnComplete) {
+                    safeSend({ type: 'turnComplete' });
+                  }
+                },
+                onerror: (err: unknown) => {
+                  const errMsg =
+                    err && typeof err === 'object' && 'message' in err
+                      ? String((err as { message: unknown }).message)
+                      : 'Errore connessione Gemini Live API.';
+                  safeSend({ type: 'error', message: errMsg });
+                },
+                onclose: () => {
+                  safeSend({ type: 'closed' });
+                },
+              },
+            });
+          }
+          return;
+        }
+
+        if (msg.type === 'audio' && msg.data && liveSession) {
+          liveSession.sendRealtimeInput({
+            audio: {
+              data: msg.data,
+              mimeType: 'audio/pcm;rate=16000',
+            },
+          });
+          return;
+        }
+
+        if (msg.type === 'text' && msg.text && liveSession && activeMode === 'concierge') {
+          liveSession.sendRealtimeInput({
+            text: msg.text.slice(0, 1000),
+          });
+          return;
+        }
+
+        if (msg.type === 'stop') {
+          closeLiveSession();
+          safeSend({ type: 'closed' });
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Errore nella sessione vocale Live.';
+        safeSend({ type: 'error', message });
+      }
+    });
+
+    clientWs.on('close', () => {
+      closed = true;
+      closeLiveSession();
+    });
+
+    clientWs.on('error', () => {
+      closed = true;
+      closeLiveSession();
+    });
+  });
+
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }

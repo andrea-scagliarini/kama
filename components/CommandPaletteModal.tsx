@@ -33,6 +33,7 @@ interface CommandPaletteModalProps {
   onWriteEmailForGuest: (guestId: string) => void;
   resolvedTheme?: 'light' | 'dark';
   onSetThemePreference?: (pref: 'light' | 'dark' | 'system') => void;
+  allowedTabs?: string[];
 }
 
 const NAV_COMMANDS: { id: string; label: string; category: string; keywords: string }[] = [
@@ -41,6 +42,7 @@ const NAV_COMMANDS: { id: string; label: string; category: string; keywords: str
   { id: 'ai-insights', label: 'AI Insight', category: 'Intelligenza', keywords: 'strategia consigli ai brief' },
   { id: 'occupancy-forecast', label: 'Previsione Occupazione AI', category: 'Intelligenza', keywords: 'forecast domanda futuro prezzi' },
   { id: 'bookings', label: 'Prenotazioni & Calendario', category: 'Ospitalità', keywords: 'planning ical ics esporta calendario arrivi' },
+  { id: 'channel-manager', label: 'Channel Manager iCal & Overbooking', category: 'Ospitalità', keywords: 'ical ics booking airbnb vrbo expedia overbooking conflitti canali sync' },
   { id: 'google-calendar', label: 'Google Calendar', category: 'Ospitalità', keywords: 'sync sincronizzazione eventi google' },
   { id: 'rooms', label: 'Camere e Suite', category: 'Ospitalità', keywords: 'stanze stato pulizie disponibili' },
   { id: 'pricing', label: 'Tariffe Smart', category: 'Ospitalità', keywords: 'prezzi stagioni listino dinamico' },
@@ -50,6 +52,7 @@ const NAV_COMMANDS: { id: string; label: string; category: string; keywords: str
   { id: 'ai-invoice', label: 'Esportazione Fattura AI', category: 'Amministrazione', keywords: 'fatture iva forfettario ricevute' },
   { id: 'tourist-tax', label: 'Tassa di Soggiorno', category: 'Amministrazione', keywords: 'comune imposta esenzioni' },
   { id: 'maps', label: 'Mappa & Territorio', category: 'Operatività', keywords: 'posizione google maps polignano' },
+  { id: 'housekeeping-iot', label: 'Housekeeping Mobile & Domotica IoT', category: 'Operatività', keywords: 'pulizie mobile checklist timer clima hvac domotica energia kwh eco luci serrature' },
   { id: 'maintenance', label: 'Manutenzioni', category: 'Operatività', keywords: 'ticket guasti riparazioni tecnici' },
   { id: 'sentiment', label: 'Sentiment Ospiti', category: 'Intelligenza', keywords: 'recensioni feedback voti' },
   { id: 'automation', label: 'Task Automation', category: 'Operatività', keywords: 'regole automatiche pulizie workflow' },
@@ -58,7 +61,9 @@ const NAV_COMMANDS: { id: string; label: string; category: string; keywords: str
   { id: 'documents', label: 'Gestione Documenti', category: 'Amministrazione', keywords: 'alloggiati questura contratti archivio' },
   { id: 'loyalty', label: 'Programma Fedeltà', category: 'Ospitalità', keywords: 'punti premi vip sconti' },
   { id: 'ai-assistant', label: 'Assistente AI Ospiti', category: 'Intelligenza', keywords: 'email benvenuto concierge richieste' },
+  { id: 'concierge-inbox', label: 'Concierge AI Vocale & Inbox Omnicanale', category: 'Intelligenza', keywords: 'voce live whatsapp booking airbnb traduzione multilingua interprete concierge inbox' },
   { id: 'ai-api-config', label: 'Configura API AI', category: 'Sistema', keywords: 'proxy tono lingua moduli test ai' },
+  { id: 'team-cloud', label: 'Team, Ruoli & Cloud DB', category: 'Sistema', keywords: 'firebase auth firestore ruoli rbac team staff cloud accedi google' },
 ];
 
 const ROOM_STATUS_IT: Record<Room['status'], string> = {
@@ -79,6 +84,7 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onWriteEmailForGuest,
   resolvedTheme = 'light',
   onSetThemePreference,
+  allowedTabs,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -154,6 +160,42 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           onNavigateTab('guest-portal');
         },
       },
+      {
+        id: 'act-concierge-inbox',
+        group: 'Azioni rapide',
+        title: 'Avvia Concierge AI Vocale Live & Inbox',
+        subtitle: 'Audio bidirezionale Gemini Live, interprete vocale e chat multilingua',
+        keywords: 'concierge vocale live audio whatsapp booking airbnb traduzione inbox',
+        icon: 'ai',
+        onSelect: () => {
+          onClose();
+          onNavigateTab('concierge-inbox');
+        },
+      },
+      {
+        id: 'act-channel-manager',
+        group: 'Azioni rapide',
+        title: 'Verifica Conflitti Overbooking & Feed iCal',
+        subtitle: 'Sincronizzazione bidirezionale Booking.com, Airbnb e Vrbo',
+        keywords: 'channel manager ical overbooking conflitti booking airbnb vrbo',
+        icon: 'nav',
+        onSelect: () => {
+          onClose();
+          onNavigateTab('channel-manager');
+        },
+      },
+      {
+        id: 'act-housekeeping-iot',
+        group: 'Azioni rapide',
+        title: 'Apri Housekeeping Mobile & Controllo Domotica',
+        subtitle: 'Checklist pulizie, timer, clima HVAC, serrature e consumi kWh',
+        keywords: 'housekeeping pulizie domotica iot energia kwh eco clima',
+        icon: 'room',
+        onSelect: () => {
+          onClose();
+          onNavigateTab('housekeeping-iot');
+        },
+      },
       ...(onSetThemePreference
         ? [
             {
@@ -187,7 +229,9 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         : []),
     ];
 
-    const navItems: CommandItem[] = NAV_COMMANDS.map((nav) => ({
+    const navItems: CommandItem[] = NAV_COMMANDS.filter((nav) =>
+      allowedTabs ? allowedTabs.includes(nav.id) : true
+    ).map((nav) => ({
       id: `nav-${nav.id}`,
       group: 'Navigazione',
       title: nav.label,
@@ -242,6 +286,7 @@ const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onWriteEmailForGuest,
     resolvedTheme,
     onSetThemePreference,
+    allowedTabs,
   ]);
 
   const filteredItems = useMemo(() => {

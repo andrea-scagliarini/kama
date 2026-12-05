@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App';
+import FirebaseErrorBoundary from './components/FirebaseErrorBoundary';
 
 // Register Offline-First PWA Service Worker
 const updateSW = registerSW({
@@ -38,6 +39,8 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <App />
+    <FirebaseErrorBoundary>
+      <App />
+    </FirebaseErrorBoundary>
   </React.StrictMode>
 );

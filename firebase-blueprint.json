@@ -1,0 +1,338 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile linking the user to their active property. Contains PII (email) and NO self-assigned role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "activePropertyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "activePropertyId", "createdAt", "updatedAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "Root B&B property document acting as the Master Gate for all operational subcollections.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "address": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "address", "lat", "lng", "ownerUid", "seeded", "createdAt", "updatedAt"]
+    },
+    "PropertyMember": {
+      "title": "PropertyMember",
+      "description": "Trusted RBAC membership record inside a property. Source of truth for multi-role authorization.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "manager", "receptionist", "housekeeping", "accountant"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"]
+        },
+        "invitedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "PropertyInvite": {
+      "title": "PropertyInvite",
+      "description": "Email-bound staff role invitation created by an owner so teammates can claim their exact assigned role upon verified Google sign-in.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": ["manager", "receptionist", "housekeeping", "accountant"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "revoked"]
+        },
+        "invitedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Property room inventory and live housekeeping/maintenance status.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["single", "double", "suite", "family"] },
+        "price": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["available", "occupied", "cleaning", "maintenance"]
+        },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "floor": { "type": "number" },
+        "maxGuests": { "type": "number" },
+        "sizeSqm": { "type": "number" },
+        "features": { "type": "array", "maxLength": 12 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "type", "price", "status", "updatedAt"]
+    },
+    "Guest": {
+      "title": "Guest",
+      "description": "Guest directory record containing PII. Strictly isolated from housekeeping role.",
+      "type": "object",
+      "properties": {
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["firstName", "lastName", "email", "phone", "updatedAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Stay reservation linking a room and guest across check-in and check-out dates.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "checkIn": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "checkOut": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "totalPrice": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "pending", "checked-in", "checked-out", "cancelled"]
+        },
+        "guestsCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "guestId", "checkIn", "checkOut", "totalPrice", "status", "guestsCount", "updatedAt"]
+    },
+    "MaintenanceTicket": {
+      "title": "MaintenanceTicket",
+      "description": "Room or common-area maintenance intervention log.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["plumbing", "electrical", "hvac", "furniture", "deep-clean"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["open", "in-progress", "resolved"] },
+        "reportedAt": { "type": "string", "maxLength": 20 },
+        "resolvedAt": { "type": "string", "maxLength": 20 },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "estimatedCost": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "title", "category", "priority", "status", "reportedAt", "assignedTo", "estimatedCost", "notes", "updatedAt"]
+    },
+    "AutomatedTask": {
+      "title": "AutomatedTask",
+      "description": "Operational staff task (cleaning, communication, maintenance, smart-lock).",
+      "type": "object",
+      "properties": {
+        "ruleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "targetLabel": { "type": "string", "maxLength": 180 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["cleaning", "communication", "maintenance", "security"] },
+        "status": { "type": "string", "enum": ["pending", "completed"] },
+        "createdAtLabel": { "type": "string", "maxLength": 60 },
+        "dueAt": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ruleId", "title", "targetLabel", "category", "status", "createdAtLabel", "dueAt", "updatedAt"]
+    },
+    "UpsellService": {
+      "title": "UpsellService",
+      "description": "Boutique extra service offered to guests.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "enum": ["comfort", "food", "mobility", "experience"] },
+        "priceEur": { "type": "number" },
+        "unitLabel": { "type": "string", "maxLength": 60 },
+        "leadTimeHint": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "popular": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "category", "priceEur", "unitLabel", "leadTimeHint", "active", "updatedAt"]
+    },
+    "UpsellOrder": {
+      "title": "UpsellOrder",
+      "description": "Guest extra service order with terminal state locking on delivered/cancelled.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "quantity": { "type": "number" },
+        "unitPriceEur": { "type": "number" },
+        "totalEur": { "type": "number" },
+        "preferredTimeOrNote": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "delivered", "cancelled"] },
+        "createdAtLabel": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookingId",
+        "guestId",
+        "roomId",
+        "serviceId",
+        "serviceTitle",
+        "quantity",
+        "unitPriceEur",
+        "totalEur",
+        "preferredTimeOrNote",
+        "status",
+        "createdAtLabel",
+        "updatedAt"
+      ]
+    },
+    "PropertyDocument": {
+      "title": "PropertyDocument",
+      "description": "Metadata for Alloggiati Web, compliance, and contracts documents (no base64 blobs stored in Firestore).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "enum": ["alloggiati", "contracts", "compliance", "operations"] },
+        "status": { "type": "string", "enum": ["verified", "expiring", "pending", "archived"] },
+        "referenceCode": { "type": "string", "maxLength": 80 },
+        "uploadedAt": { "type": "string", "maxLength": 20 },
+        "expiresAt": { "type": "string", "maxLength": 20 },
+        "guestId": { "type": "string", "maxLength": 128 },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "maxLength": 160 },
+        "fileSizeLabel": { "type": "string", "maxLength": 40 },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "questuraSent": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "status", "referenceCode", "uploadedAt", "fileName", "fileSizeLabel", "mimeType", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile containing email PII, accessible only to owner or super admin."
+    },
+    "/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/Property" },
+      "description": "Root property document governing multi-role team access."
+    },
+    "/properties/{propertyId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/PropertyMember" },
+      "description": "Trusted staff membership and role assignments (owner, manager, receptionist, housekeeping, accountant)."
+    },
+    "/properties/{propertyId}/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PropertyInvite" },
+      "description": "Pending staff invitations scoped by email and exact role."
+    },
+    "/properties/{propertyId}/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Rooms catalog and live housekeeping status."
+    },
+    "/properties/{propertyId}/guests/{guestId}": {
+      "schema": { "$ref": "#/entities/Guest" },
+      "description": "Guest PII directory restricted to owner, manager, receptionist, and accountant."
+    },
+    "/properties/{propertyId}/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Reservations schedule and stay status."
+    },
+    "/properties/{propertyId}/maintenanceTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/MaintenanceTicket" },
+      "description": "Maintenance tickets accessible to owner, manager, and housekeeping."
+    },
+    "/properties/{propertyId}/automatedTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/AutomatedTask" },
+      "description": "Automated staff tasks and cleaning assignments."
+    },
+    "/properties/{propertyId}/upsellServices/{serviceId}": {
+      "schema": { "$ref": "#/entities/UpsellService" },
+      "description": "Boutique extra services catalog."
+    },
+    "/properties/{propertyId}/upsellOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/UpsellOrder" },
+      "description": "Guest upselling requests and fulfillment lifecycle."
+    },
+    "/properties/{propertyId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/PropertyDocument" },
+      "description": "Alloggiati Web and property compliance document metadata."
+    }
+  }
+}

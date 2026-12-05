@@ -8,6 +8,7 @@ import {
   CalendarIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ClipboardCheckIcon,
   CloseIcon,
   DashboardIcon,
   FileTextIcon,
@@ -16,8 +17,11 @@ import {
   HeartPulseIcon,
   KeyIcon,
   MapPinIcon,
+  MicIcon,
   ReceiptIcon,
+  RefreshCwIcon,
   SearchIcon,
+  ShieldCheckIcon,
   SlidersIcon,
   SparklesIcon,
   TrendingUpIcon,
@@ -41,6 +45,10 @@ interface SidebarProps {
   pendingTasksCount?: number;
   pendingDocumentsCount?: number;
   pendingUpsellOrdersCount?: number;
+  unreadInboxCount?: number;
+  overbookingConflictsCount?: number;
+  pendingCleaningCount?: number;
+  allowedTabs?: string[];
 }
 
 interface NavGroup {
@@ -67,6 +75,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'Ospitalità & Camere',
     items: [
       { id: 'bookings', label: 'Prenotazioni', Icon: CalendarIcon },
+      { id: 'channel-manager', label: 'Channel Manager iCal', Icon: RefreshCwIcon },
       { id: 'google-calendar', label: 'Google Calendar', Icon: CalendarIcon },
       { id: 'rooms', label: 'Camere', Icon: BedIcon },
       { id: 'pricing', label: 'Tariffe Smart', Icon: SlidersIcon },
@@ -79,6 +88,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Operatività & Fisco',
     items: [
+      { id: 'housekeeping-iot', label: 'Housekeeping & IoT', Icon: ClipboardCheckIcon },
       { id: 'maintenance', label: 'Manutenzioni', Icon: WrenchIcon },
       { id: 'automation', label: 'Task Automation', Icon: ZapIcon },
       { id: 'documents', label: 'Gestione Documenti', Icon: FolderOpenIcon },
@@ -90,10 +100,12 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'Intelligenza & Sistema',
     items: [
+      { id: 'concierge-inbox', label: 'Concierge & Inbox', Icon: MicIcon },
       { id: 'sentiment', label: 'Sentiment Ospiti', Icon: HeartPulseIcon },
       { id: 'ai-assistant', label: 'Assistente AI', Icon: SparklesIcon },
       { id: 'notifications', label: 'Notifiche Push', Icon: BellIcon },
       { id: 'ai-api-config', label: 'Configura API AI', Icon: SlidersIcon },
+      { id: 'team-cloud', label: 'Team & Cloud DB', Icon: ShieldCheckIcon },
     ],
   },
 ];
@@ -113,6 +125,10 @@ const Sidebar: React.FC<SidebarProps> = ({
   pendingTasksCount = 0,
   pendingDocumentsCount = 0,
   pendingUpsellOrdersCount = 0,
+  unreadInboxCount = 0,
+  overbookingConflictsCount = 0,
+  pendingCleaningCount = 0,
+  allowedTabs,
 }) => {
   const handleSelect = (id: string) => {
     setActiveTab(id);
@@ -231,7 +247,13 @@ const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Grouped Navigation */}
         <nav className="flex-1 px-2.5 py-3 space-y-4 overflow-y-auto sidebar-scroll">
-          {NAV_GROUPS.map((group) => (
+          {NAV_GROUPS.map((group) => {
+            const visibleItems = allowedTabs
+              ? group.items.filter((item) => allowedTabs.includes(item.id))
+              : group.items;
+            if (visibleItems.length === 0) return null;
+
+            return (
             <div key={group.title} className="space-y-0.5">
               <div
                 className={`px-3 pb-1 text-[11px] font-medium text-slate-500 tracking-tight ${
@@ -247,18 +269,24 @@ const Sidebar: React.FC<SidebarProps> = ({
                 />
               )}
 
-              {group.items.map(({ id, label, Icon }) => {
+              {visibleItems.map(({ id, label, Icon }) => {
                 const isActive = activeTab === id;
                 const badgeCount =
                   id === 'notifications'
                     ? unreadNotificationsCount
-                    : id === 'automation'
-                      ? pendingTasksCount
-                      : id === 'documents'
-                        ? pendingDocumentsCount
-                        : id === 'guest-portal'
-                          ? pendingUpsellOrdersCount
-                          : 0;
+                    : id === 'channel-manager'
+                      ? overbookingConflictsCount
+                      : id === 'housekeeping-iot'
+                        ? pendingCleaningCount
+                        : id === 'concierge-inbox'
+                          ? unreadInboxCount
+                          : id === 'automation'
+                            ? pendingTasksCount
+                            : id === 'documents'
+                              ? pendingDocumentsCount
+                              : id === 'guest-portal'
+                                ? pendingUpsellOrdersCount
+                                : 0;
 
                 return (
                   <button
@@ -290,7 +318,11 @@ const Sidebar: React.FC<SidebarProps> = ({
                     {badgeCount > 0 && (
                       <span
                         className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${
-                          id === 'notifications' ? 'text-indigo-300' : 'text-amber-300'
+                          id === 'channel-manager'
+                            ? 'text-rose-400'
+                            : id === 'notifications'
+                              ? 'text-indigo-300'
+                              : 'text-amber-300'
                         } ${collapsed ? 'lg:hidden' : ''}`}
                       >
                         {badgeCount}
@@ -300,7 +332,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                 );
               })}
             </div>
-          ))}
+            );
+          })}
         </nav>
 
         {/* Actionable Property Footer */}

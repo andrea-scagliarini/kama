@@ -1,0 +1,574 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // PILLAR 0: GLOBAL DEFAULT-DENY SAFETY NET
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PILLAR 3: GLOBAL HARDENED PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 3
+        && emailId.size() <= 180
+        && emailId.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwnerUid(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped Super Admin (strictly requires verified email to prevent spoofing)
+    function isSuperAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'andrea.scagliarini1@gmail.com';
+    }
+
+    // Master Gate: Property membership lookup
+    function memberPath(propertyId, uid) {
+      return /databases/$(database)/documents/properties/$(propertyId)/members/$(uid);
+    }
+
+    function isActiveMember(propertyId) {
+      return isVerifiedUser()
+        && exists(memberPath(propertyId, request.auth.uid))
+        && get(memberPath(propertyId, request.auth.uid)).data.status == 'active';
+    }
+
+    function memberRole(propertyId) {
+      return get(memberPath(propertyId, request.auth.uid)).data.role;
+    }
+
+    function isPropertyOwner(propertyId) {
+      return isSuperAdmin()
+        || (isActiveMember(propertyId) && memberRole(propertyId) == 'owner');
+    }
+
+    function isManagerOrAbove(propertyId) {
+      return isSuperAdmin()
+        || (isActiveMember(propertyId) && memberRole(propertyId) in ['owner', 'manager']);
+    }
+
+    function isFrontDeskOrAbove(propertyId) {
+      return isSuperAdmin()
+        || (isActiveMember(propertyId) && memberRole(propertyId) in ['owner', 'manager', 'receptionist']);
+    }
+
+    function hasPiiClearance(propertyId) {
+      return isSuperAdmin()
+        || (isActiveMember(propertyId) && memberRole(propertyId) in ['owner', 'manager', 'receptionist', 'accountant']);
+    }
+
+    function isOperationsStaff(propertyId) {
+      return isSuperAdmin()
+        || (isActiveMember(propertyId) && memberRole(propertyId) in ['owner', 'manager', 'receptionist', 'housekeeping']);
+    }
+
+    function isAnyPropertyStaff(propertyId) {
+      return isSuperAdmin() || isActiveMember(propertyId);
+    }
+
+    // =========================================================================
+    // PILLAR 2: VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'activePropertyId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'activePropertyId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.displayName is string && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidId(data.activePropertyId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProperty(data) {
+      return data.keys().hasAll(['name', 'address', 'lat', 'lng', 'ownerUid', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'address', 'lat', 'lng', 'ownerUid', 'seeded', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.address is string && data.address.size() >= 1 && data.address.size() <= 240
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && isValidId(data.ownerUid)
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && data.uid == memberUid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['owner', 'manager', 'receptionist', 'housekeeping', 'accountant']
+        && data.status in ['active', 'suspended']
+        && isValidId(data.invitedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'status', 'invitedByUid', 'createdAt', 'updatedAt'])
+        && isValidEmailId(data.email)
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['manager', 'receptionist', 'housekeeping', 'accountant']
+        && data.status in ['pending', 'accepted', 'revoked']
+        && isValidId(data.invitedByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['name', 'type', 'price', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'type', 'price', 'status', 'imageUrl', 'floor', 'maxGuests', 'sizeSqm', 'features', 'updatedAt'])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.type in ['single', 'double', 'suite', 'family']
+        && data.price is number && data.price >= 0 && data.price <= 50000
+        && data.status in ['available', 'occupied', 'cleaning', 'maintenance']
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && (!('floor' in data) || (data.floor is number && data.floor >= -5 && data.floor <= 100))
+        && (!('maxGuests' in data) || (data.maxGuests is number && data.maxGuests >= 1 && data.maxGuests <= 20))
+        && (!('sizeSqm' in data) || (data.sizeSqm is number && data.sizeSqm >= 5 && data.sizeSqm <= 500))
+        && (!('features' in data) || (data.features is list && data.features.size() <= 12 && (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 60))))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGuest(data) {
+      return data.keys().hasAll(['firstName', 'lastName', 'email', 'phone', 'updatedAt'])
+        && data.keys().hasOnly(['firstName', 'lastName', 'email', 'phone', 'city', 'notes', 'updatedAt'])
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.phone is string && data.phone.size() <= 40
+        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll(['roomId', 'guestId', 'checkIn', 'checkOut', 'totalPrice', 'status', 'guestsCount', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'guestId', 'checkIn', 'checkOut', 'totalPrice', 'status', 'guestsCount', 'updatedAt'])
+        && isValidId(data.roomId)
+        && isValidId(data.guestId)
+        && data.checkIn is string && data.checkIn.size() == 10 && data.checkIn.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.checkOut is string && data.checkOut.size() == 10 && data.checkOut.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.totalPrice is number && data.totalPrice >= 0 && data.totalPrice <= 500000
+        && data.status in ['confirmed', 'pending', 'checked-in', 'checked-out', 'cancelled']
+        && data.guestsCount is number && data.guestsCount >= 1 && data.guestsCount <= 20
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenanceTicket(data) {
+      return data.keys().hasAll(['roomId', 'title', 'category', 'priority', 'status', 'reportedAt', 'assignedTo', 'estimatedCost', 'notes', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'title', 'category', 'priority', 'status', 'reportedAt', 'resolvedAt', 'assignedTo', 'estimatedCost', 'notes', 'updatedAt'])
+        && isValidId(data.roomId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category in ['plumbing', 'electrical', 'hvac', 'furniture', 'deep-clean']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.status in ['open', 'in-progress', 'resolved']
+        && data.reportedAt is string && data.reportedAt.size() <= 20
+        && (!('resolvedAt' in data) || (data.resolvedAt is string && data.resolvedAt.size() <= 20))
+        && data.assignedTo is string && data.assignedTo.size() <= 120
+        && data.estimatedCost is number && data.estimatedCost >= 0 && data.estimatedCost <= 100000
+        && data.notes is string && data.notes.size() <= 600
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAutomatedTask(data) {
+      return data.keys().hasAll(['ruleId', 'title', 'targetLabel', 'category', 'status', 'createdAtLabel', 'dueAt', 'updatedAt'])
+        && data.keys().hasOnly(['ruleId', 'title', 'targetLabel', 'roomId', 'category', 'status', 'createdAtLabel', 'dueAt', 'updatedAt'])
+        && isValidId(data.ruleId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.targetLabel is string && data.targetLabel.size() <= 180
+        && (!('roomId' in data) || isValidId(data.roomId))
+        && data.category in ['cleaning', 'communication', 'maintenance', 'security']
+        && data.status in ['pending', 'completed']
+        && data.createdAtLabel is string && data.createdAtLabel.size() <= 60
+        && data.dueAt is string && data.dueAt.size() <= 80
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUpsellService(data) {
+      return data.keys().hasAll(['title', 'description', 'category', 'priceEur', 'unitLabel', 'leadTimeHint', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'description', 'category', 'priceEur', 'unitLabel', 'leadTimeHint', 'active', 'popular', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 400
+        && data.category in ['comfort', 'food', 'mobility', 'experience']
+        && data.priceEur is number && data.priceEur >= 0 && data.priceEur <= 10000
+        && data.unitLabel is string && data.unitLabel.size() <= 60
+        && data.leadTimeHint is string && data.leadTimeHint.size() <= 120
+        && data.active is bool
+        && (!('popular' in data) || data.popular is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUpsellOrder(data) {
+      return data.keys().hasAll(['bookingId', 'guestId', 'roomId', 'serviceId', 'serviceTitle', 'quantity', 'unitPriceEur', 'totalEur', 'preferredTimeOrNote', 'status', 'createdAtLabel', 'updatedAt'])
+        && data.keys().hasOnly(['bookingId', 'guestId', 'roomId', 'serviceId', 'serviceTitle', 'quantity', 'unitPriceEur', 'totalEur', 'preferredTimeOrNote', 'status', 'createdAtLabel', 'updatedAt'])
+        && isValidId(data.bookingId)
+        && isValidId(data.guestId)
+        && isValidId(data.roomId)
+        && isValidId(data.serviceId)
+        && data.serviceTitle is string && data.serviceTitle.size() >= 1 && data.serviceTitle.size() <= 160
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 50
+        && data.unitPriceEur is number && data.unitPriceEur >= 0 && data.unitPriceEur <= 10000
+        && data.totalEur is number && data.totalEur >= 0 && data.totalEur <= 500000
+        && data.preferredTimeOrNote is string && data.preferredTimeOrNote.size() <= 240
+        && data.status in ['pending', 'confirmed', 'delivered', 'cancelled']
+        && data.createdAtLabel is string && data.createdAtLabel.size() <= 60
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyDocument(data) {
+      return data.keys().hasAll(['title', 'category', 'status', 'referenceCode', 'uploadedAt', 'fileName', 'fileSizeLabel', 'mimeType', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'status', 'referenceCode', 'uploadedAt', 'expiresAt', 'guestId', 'bookingId', 'roomId', 'fileName', 'fileSizeLabel', 'mimeType', 'questuraSent', 'notes', 'updatedAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.category in ['alloggiati', 'contracts', 'compliance', 'operations']
+        && data.status in ['verified', 'expiring', 'pending', 'archived']
+        && data.referenceCode is string && data.referenceCode.size() <= 80
+        && data.uploadedAt is string && data.uploadedAt.size() <= 20
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 20))
+        && (!('guestId' in data) || isValidId(data.guestId))
+        && (!('bookingId' in data) || isValidId(data.bookingId))
+        && (!('roomId' in data) || isValidId(data.roomId))
+        && data.fileName is string && data.fileName.size() <= 160
+        && data.fileSizeLabel is string && data.fileSizeLabel.size() <= 40
+        && data.mimeType is string && data.mimeType.size() <= 100
+        && (!('questuraSent' in data) || data.questuraSent is bool)
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 1. PRIVATE USER PROFILES (PII ISOLATED)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwnerUid(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isOwnerUid(userId) || isSuperAdmin());
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'activePropertyId', 'updatedAt'])
+        && (isOwnerUid(userId) || isSuperAdmin());
+      allow delete: if isSuperAdmin() && isValidId(userId);
+    }
+
+    // =========================================================================
+    // 2. PROPERTIES ROOT & MULTI-ROLE SUBCOLLECTIONS (MASTER GATE)
+    // =========================================================================
+    match /properties/{propertyId} {
+      allow get: if isVerifiedUser() && isValidId(propertyId) && isAnyPropertyStaff(propertyId);
+      allow list: if isSuperAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(propertyId)
+        && isValidProperty(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isSuperAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(propertyId)
+        && isValidProperty(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isPropertyOwner(propertyId)
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'lat', 'lng', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'updatedAt'])
+        );
+      allow delete: if isSuperAdmin() && isValidId(propertyId);
+
+      // -----------------------------------------------------------------------
+      // 2a. MEMBERS (TRUSTED RBAC REGISTRY — NO SELF-ASSIGNED ROLES)
+      // -----------------------------------------------------------------------
+      match /members/{memberUid} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(memberUid)
+          && (isOwnerUid(memberUid) || isManagerOrAbove(propertyId));
+        allow list: if isVerifiedUser() && isValidId(propertyId)
+          && isManagerOrAbove(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(memberUid)
+          && isValidMember(incoming(), memberUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isPropertyOwner(propertyId)
+            || (
+              isOwnerUid(memberUid)
+              && incoming().status == 'active'
+              && exists(/databases/$(database)/documents/properties/$(propertyId)/invites/$(request.auth.token.email))
+              && get(/databases/$(database)/documents/properties/$(propertyId)/invites/$(request.auth.token.email)).data.status == 'pending'
+              && get(/databases/$(database)/documents/properties/$(propertyId)/invites/$(request.auth.token.email)).data.email == request.auth.token.email
+              && get(/databases/$(database)/documents/properties/$(propertyId)/invites/$(request.auth.token.email)).data.role == incoming().role
+              && incoming().email == request.auth.token.email
+              && incoming().invitedByUid == get(/databases/$(database)/documents/properties/$(propertyId)/invites/$(request.auth.token.email)).data.invitedByUid
+            )
+          );
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(memberUid)
+          && isValidMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'updatedAt'])
+          && isPropertyOwner(propertyId);
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(memberUid)
+          && memberUid != request.auth.uid
+          && isPropertyOwner(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2b. INVITES (KEYED BY LOWERCASE EMAIL FOR O(1) ATOMIC CLAIMING)
+      // -----------------------------------------------------------------------
+      match /invites/{inviteEmail} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidEmailId(inviteEmail)
+          && (
+            isPropertyOwner(propertyId)
+            || request.auth.token.email == inviteEmail
+          );
+        allow list: if isVerifiedUser() && isValidId(propertyId) && isPropertyOwner(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidEmailId(inviteEmail)
+          && isValidInvite(incoming())
+          && incoming().email == inviteEmail
+          && incoming().invitedByUid == request.auth.uid
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isPropertyOwner(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidEmailId(inviteEmail)
+          && isValidInvite(incoming())
+          && incoming().email == existing().email
+          && incoming().invitedByUid == existing().invitedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'updatedAt'])
+              && isPropertyOwner(propertyId))
+            || (
+              request.auth.token.email == inviteEmail
+              && existing().status == 'pending'
+              && incoming().status == 'accepted'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && existsAfter(memberPath(propertyId, request.auth.uid))
+            )
+          );
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidEmailId(inviteEmail)
+          && isPropertyOwner(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2c. ROOMS (TIERED IDENTITY: HOUSEKEEPING CAN ONLY UPDATE STATUS)
+      // -----------------------------------------------------------------------
+      match /rooms/{roomId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(roomId) && isAnyPropertyStaff(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && isAnyPropertyStaff(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(roomId)
+          && isValidRoom(incoming())
+          && incoming().updatedAt == request.time
+          && isManagerOrAbove(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(roomId)
+          && isValidRoom(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'type', 'price', 'status', 'imageUrl', 'floor', 'maxGuests', 'sizeSqm', 'features', 'updatedAt'])
+              && isManagerOrAbove(propertyId))
+            || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && isOperationsStaff(propertyId))
+          );
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(roomId) && isPropertyOwner(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2d. GUESTS (PII ISOLATED — DENIED TO HOUSEKEEPING)
+      // -----------------------------------------------------------------------
+      match /guests/{guestId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(guestId) && hasPiiClearance(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && hasPiiClearance(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(guestId)
+          && isValidGuest(incoming())
+          && incoming().updatedAt == request.time
+          && isFrontDeskOrAbove(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(guestId)
+          && isValidGuest(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'email', 'phone', 'city', 'notes', 'updatedAt'])
+          && isFrontDeskOrAbove(propertyId);
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(guestId) && isManagerOrAbove(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2e. BOOKINGS (GLOBAL CONSISTENCY: REFERENCED ROOM MUST EXIST)
+      // -----------------------------------------------------------------------
+      match /bookings/{bookingId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(bookingId) && isAnyPropertyStaff(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && isAnyPropertyStaff(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(bookingId)
+          && isValidBooking(incoming())
+          && incoming().updatedAt == request.time
+          && isFrontDeskOrAbove(propertyId)
+          && existsAfter(/databases/$(database)/documents/properties/$(propertyId)/rooms/$(incoming().roomId));
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(bookingId)
+          && isValidBooking(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['roomId', 'guestId', 'checkIn', 'checkOut', 'totalPrice', 'status', 'guestsCount', 'updatedAt'])
+              && isManagerOrAbove(propertyId))
+            || (existing().status != 'cancelled'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkIn', 'checkOut', 'guestsCount', 'totalPrice', 'updatedAt'])
+              && isFrontDeskOrAbove(propertyId))
+          );
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(bookingId) && isPropertyOwner(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2f. MAINTENANCE TICKETS
+      // -----------------------------------------------------------------------
+      match /maintenanceTickets/{ticketId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(ticketId) && isOperationsStaff(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && isOperationsStaff(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(ticketId)
+          && isValidMaintenanceTicket(incoming())
+          && incoming().updatedAt == request.time
+          && isOperationsStaff(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(ticketId)
+          && isValidMaintenanceTicket(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['roomId', 'title', 'category', 'priority', 'status', 'reportedAt', 'resolvedAt', 'assignedTo', 'estimatedCost', 'notes', 'updatedAt'])
+              && isManagerOrAbove(propertyId))
+            || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAt', 'notes', 'updatedAt'])
+              && isOperationsStaff(propertyId))
+          );
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(ticketId) && isManagerOrAbove(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2g. AUTOMATED TASKS (HOUSEKEEPING CAN ONLY TOGGLE STATUS)
+      // -----------------------------------------------------------------------
+      match /automatedTasks/{taskId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(taskId) && isOperationsStaff(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && isOperationsStaff(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(taskId)
+          && isValidAutomatedTask(incoming())
+          && incoming().updatedAt == request.time
+          && isFrontDeskOrAbove(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(taskId)
+          && isValidAutomatedTask(incoming())
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'targetLabel', 'roomId', 'category', 'status', 'dueAt', 'updatedAt'])
+              && isManagerOrAbove(propertyId))
+            || (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && isOperationsStaff(propertyId))
+          );
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(taskId) && isManagerOrAbove(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2h. UPSELL SERVICES CATALOG
+      // -----------------------------------------------------------------------
+      match /upsellServices/{serviceId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(serviceId) && isAnyPropertyStaff(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && isAnyPropertyStaff(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(serviceId)
+          && isValidUpsellService(incoming())
+          && incoming().updatedAt == request.time
+          && isManagerOrAbove(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(serviceId)
+          && isValidUpsellService(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'priceEur', 'unitLabel', 'leadTimeHint', 'active', 'popular', 'updatedAt'])
+          && isManagerOrAbove(propertyId);
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(serviceId) && isPropertyOwner(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2i. UPSELL ORDERS (TERMINAL STATE LOCKING ON DELIVERED/CANCELLED)
+      // -----------------------------------------------------------------------
+      match /upsellOrders/{orderId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(orderId) && isAnyPropertyStaff(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && isAnyPropertyStaff(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(orderId)
+          && isValidUpsellOrder(incoming())
+          && incoming().status == 'pending'
+          && incoming().updatedAt == request.time
+          && isFrontDeskOrAbove(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(orderId)
+          && isValidUpsellOrder(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().bookingId == existing().bookingId
+          && incoming().guestId == existing().guestId
+          && incoming().serviceId == existing().serviceId
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'quantity', 'totalEur', 'preferredTimeOrNote', 'updatedAt'])
+              && isPropertyOwner(propertyId))
+            || (!(existing().status in ['delivered', 'cancelled'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && isFrontDeskOrAbove(propertyId))
+            || (existing().status == 'confirmed'
+              && incoming().status == 'delivered'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && isOperationsStaff(propertyId))
+          );
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(orderId) && isPropertyOwner(propertyId);
+      }
+
+      // -----------------------------------------------------------------------
+      // 2j. DOCUMENTS (PII & COMPLIANCE ISOLATED FROM HOUSEKEEPING)
+      // -----------------------------------------------------------------------
+      match /documents/{docId} {
+        allow get: if isVerifiedUser() && isValidId(propertyId) && isValidId(docId) && hasPiiClearance(propertyId);
+        allow list: if isVerifiedUser() && isValidId(propertyId) && hasPiiClearance(propertyId);
+        allow create: if isVerifiedUser() && isValidId(propertyId) && isValidId(docId)
+          && isValidPropertyDocument(incoming())
+          && incoming().updatedAt == request.time
+          && isFrontDeskOrAbove(propertyId);
+        allow update: if isVerifiedUser() && isValidId(propertyId) && isValidId(docId)
+          && isValidPropertyDocument(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'status', 'referenceCode', 'expiresAt', 'questuraSent', 'notes', 'updatedAt'])
+          && isFrontDeskOrAbove(propertyId);
+        allow delete: if isVerifiedUser() && isValidId(propertyId) && isValidId(docId) && isManagerOrAbove(propertyId);
+      }
+    }
+  }
+}
