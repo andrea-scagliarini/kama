@@ -1,3 +1,4 @@
+import { authFetch } from './apiClient';
 import {
   AIApiConfig,
   InboxAIAnalysis,
@@ -230,7 +231,7 @@ export async function analyzeInboxMessageWithAI(params: {
   propertyLocation: PropertyLocationConfig;
   aiConfig: AIApiConfig;
 }): Promise<InboxAIAnalysis> {
-  const response = await fetch('/api/gemini/inbox-analyze', {
+  const response = await authFetch('/api/gemini/inbox-analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -283,7 +284,7 @@ export async function translateStaffReplyWithAI(params: {
   guestName: string;
   aiConfig: AIApiConfig;
 }): Promise<{ translatedText: string; backTranslationIt: string }> {
-  const response = await fetch('/api/gemini/inbox-translate', {
+  const response = await authFetch('/api/gemini/inbox-translate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

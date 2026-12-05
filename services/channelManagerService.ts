@@ -1,3 +1,4 @@
+import { authFetch } from './apiClient';
 import {
   Booking,
   ChannelSyncLogEntry,
@@ -418,7 +419,7 @@ export async function fetchICalFeedInfo(): Promise<{
   token: string;
   publishedRooms: { roomId: string; updatedAt: string; eventCount: number; feedPath: string }[];
 }> {
-  const res = await fetch('/api/ical/feed-info');
+  const res = await authFetch('/api/ical/feed-info');
   if (!res.ok) {
     throw new Error('Impossibile leggere lo stato dei feed iCal dal server.');
   }
@@ -430,7 +431,7 @@ export async function publishRoomICalToServer(
   icsContent: string,
   eventCount: number
 ): Promise<{ ok: boolean; feedPath: string; updatedAt: string }> {
-  const res = await fetch('/api/ical/publish', {
+  const res = await authFetch('/api/ical/publish', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ roomId, icsContent, eventCount }),
@@ -455,7 +456,7 @@ export async function fetchExternalICalViaProxy(params: {
   }[];
   fetchedAt: string;
 }> {
-  const res = await fetch('/api/ical/fetch', {
+  const res = await authFetch('/api/ical/fetch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

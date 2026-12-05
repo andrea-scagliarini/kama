@@ -7,6 +7,16 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  isAllowedOrigin,
+  rateLimit,
+  requireStaff,
+  securityHeaders,
+  sameOriginOnly,
+  checkRate,
+  tokenFromUpgrade,
+  verifyFirebaseIdToken,
+} from './security.ts';
+import {
   FunctionDeclaration,
   GoogleGenAI,
   LiveServerMessage,
@@ -167,7 +177,36 @@ function buildAiDirective(rawConfig: unknown): string {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '8mb' }));
+  if (process.env.TRUST_PROXY) {
+    app.set('trust proxy', process.env.TRUST_PROXY === 'true' ? 1 : process.env.TRUST_PROXY);
+  }
+  app.disable('x-powered-by');
+  app.use(securityHeaders());
+
+  // Solo l'OCR documenti accetta payload grandi (immagine base64); il resto è limitato.
+  app.use('/api/gemini/extract-guest-document', express.json({ limit: '8mb' }));
+  app.use(express.json({ limit: '2mb' }));
+
+  // Rate limit globale API + più severo per le chiamate AI (costo per richiesta).
+  app.use('/api', rateLimit('api', 300, 60_000));
+  app.use('/api/gemini', rateLimit('gemini', 40, 60_000));
+  app.use('/api', sameOriginOnly());
+
+  // Endpoint pubblici (portale ospite / stato / feed iCal con token proprio).
+  const PUBLIC_API = new Set([
+    'GET /gemini/status',
+    'POST /gemini/extract-guest-document',
+    'POST /gemini/upsell-offers',
+  ]);
+  const staffOnly = requireStaff();
+  app.use('/api', (req, res, next) => {
+    if (PUBLIC_API.has(`${req.method} ${req.path}`)) return next();
+    if (req.method === 'GET' && req.path.startsWith('/ical/export/')) return next(); // token feed
+    return staffOnly(req, res, next);
+  });
+  // Endpoint pubblici costosi: limite più stretto per IP.
+  app.use('/api/gemini/extract-guest-document', rateLimit('ocr', 10, 60_000));
+  app.use('/api/gemini/upsell-offers', rateLimit('upsell', 15, 60_000));
 
   app.get('/api/gemini/status', (_req, res) => {
     res.json({
@@ -1471,15 +1510,38 @@ export class ErrorOverlay extends HTMLElement {}
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1_048_576 });
 
-  server.on('upgrade', (request, socket, head) => {
+  server.on('upgrade', async (request, socket, head) => {
     const reqUrl = request.url ?? '';
-    if (reqUrl.startsWith('/api/live-concierge')) {
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
+    if (!reqUrl.startsWith('/api/live-concierge')) {
+      socket.destroy();
+      return;
     }
+    const ip = request.socket.remoteAddress ?? 'unknown';
+    const reject = (status: string) => {
+      socket.write(`HTTP/1.1 ${status}
+Connection: close
+
+`);
+      socket.destroy();
+    };
+    if (!isAllowedOrigin(request.headers.origin, request.headers.host)) {
+      reject('403 Forbidden');
+      return;
+    }
+    if (!checkRate(`ws:${ip}`, 10, 60_000)) {
+      reject('429 Too Many Requests');
+      return;
+    }
+    const user = await verifyFirebaseIdToken(tokenFromUpgrade(request));
+    if (!user) {
+      reject('401 Unauthorized');
+      return;
+    }
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
+    });
   });
 
   wss.on('connection', (clientWs: WebSocket) => {

@@ -1,3 +1,4 @@
+import { auth } from '../services/firebase';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LiveTranscriptEntry,
@@ -287,7 +288,10 @@ export function useLiveConcierge({
         nextStartTimeRef.current = outputCtx.currentTime;
 
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${protocol}//${window.location.host}/api/live-concierge`);
+        const idToken = (await auth.currentUser?.getIdToken()) ?? '';
+        const ws = new WebSocket(
+          `${protocol}//${window.location.host}/api/live-concierge?token=${encodeURIComponent(idToken)}`
+        );
         wsRef.current = ws;
 
         ws.onopen = () => {

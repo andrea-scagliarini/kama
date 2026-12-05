@@ -1,3 +1,4 @@
+import { authFetch } from './apiClient';
 import { AIApiConfig, Booking, Guest, Room } from '../types';
 
 export const DEFAULT_AI_API_CONFIG: AIApiConfig = {
@@ -39,7 +40,7 @@ export interface AiServerStatusResponse {
 }
 
 export const getAiServerStatus = async (): Promise<AiServerStatusResponse> => {
-  const response = await fetch('/api/gemini/status');
+  const response = await authFetch('/api/gemini/status');
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.error || 'Impossibile verificare lo stato del servizio AI.');
@@ -51,7 +52,7 @@ export const testAiConnection = async (
   testPrompt?: string,
   overrideConfig?: AIApiConfig
 ): Promise<{ ok: boolean; model: string; reply: string }> => {
-  const response = await fetch('/api/gemini/test-connection', {
+  const response = await authFetch('/api/gemini/test-connection', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -84,7 +85,7 @@ export const generateWelcomeEmail = async (
     return 'Il modulo AI "Email di Benvenuto" è disattivato in Configura API AI.';
   }
   try {
-    const response = await fetch('/api/gemini/welcome-email', {
+    const response = await authFetch('/api/gemini/welcome-email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ guest, booking, room, aiConfig: activeAiConfig }),
@@ -104,7 +105,7 @@ export const analyzeRequests = async (requestText: string): Promise<string> => {
     return 'Il modulo AI "Concierge & Analisi Richieste" è disattivato in Configura API AI.';
   }
   try {
-    const response = await fetch('/api/gemini/analyze-request', {
+    const response = await authFetch('/api/gemini/analyze-request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestText, aiConfig: activeAiConfig }),
@@ -129,7 +130,7 @@ export const analyzeGuestSentiment = async (
       'Il modulo AI "Analisi Sentiment" è disattivato. Riattivalo dalla sezione Configura API AI.'
     );
   }
-  const response = await fetch('/api/gemini/analyze-sentiment', {
+  const response = await authFetch('/api/gemini/analyze-sentiment', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reviewText, guestName, roomName, aiConfig: activeAiConfig }),
@@ -197,7 +198,7 @@ export const fetchExecutiveInsights = async (
       'Il modulo AI "Dashboard AI Insight" è disattivato. Riattivalo dalla sezione Configura API AI.'
     );
   }
-  const response = await fetch('/api/gemini/executive-insights', {
+  const response = await authFetch('/api/gemini/executive-insights', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -243,7 +244,7 @@ export const composeAiInvoice = async (payload: {
       'Il modulo AI "Composizione Fattura" è disattivato. Riattivalo dalla sezione Configura API AI.'
     );
   }
-  const response = await fetch('/api/gemini/compose-invoice', {
+  const response = await authFetch('/api/gemini/compose-invoice', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...payload, aiConfig: activeAiConfig }),
@@ -344,7 +345,7 @@ export const fetchOccupancyForecast = async (payload: {
       'Il modulo AI "Previsione Occupazione" è disattivato. Riattivalo dalla sezione Configura API AI.'
     );
   }
-  const response = await fetch('/api/gemini/occupancy-forecast', {
+  const response = await authFetch('/api/gemini/occupancy-forecast', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...payload, aiConfig: activeAiConfig }),
@@ -373,7 +374,7 @@ export const extractGuestDocumentOcr = async (
   imageBase64: string,
   mimeType: string
 ): Promise<GuestDocumentOcrApiResponse> => {
-  const response = await fetch('/api/gemini/extract-guest-document', {
+  const response = await authFetch('/api/gemini/extract-guest-document', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ imageBase64, mimeType }),
@@ -409,7 +410,7 @@ export const generatePersonalizedUpsellOffers = async (payload: {
     unitLabel: string;
   }[];
 }): Promise<PersonalizedUpsellApiResponse> => {
-  const response = await fetch('/api/gemini/upsell-offers', {
+  const response = await authFetch('/api/gemini/upsell-offers', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...payload, aiConfig: activeAiConfig }),
