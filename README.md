@@ -13,6 +13,9 @@ Channel Manager iCal, anti-overbooking, Concierge AI vocale, portale ospite con 
 ![Firebase](https://img.shields.io/badge/Firebase-Auth%20%2B%20Firestore-FFCA28?logo=firebase&logoColor=black)
 ![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)
 ![PWA](https://img.shields.io/badge/PWA-offline--first-5A0FC8?logo=pwa&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-green)
+
+<img src="docs/screenshots/dashboard.png" alt="Dashboard analitica di B&B Manager Pro" width="900" />
 
 </div>
 
@@ -21,6 +24,7 @@ Channel Manager iCal, anti-overbooking, Concierge AI vocale, portale ospite con 
 ## Indice
 
 - [Funzionalità](#funzionalità)
+- [Screenshot](#screenshot)
 - [Avvio rapido](#avvio-rapido)
 - [Configurazione](#configurazione)
 - [Architettura](#architettura)
@@ -39,6 +43,18 @@ Channel Manager iCal, anti-overbooking, Concierge AI vocale, portale ospite con 
 | **Cloud & ruoli (RBAC)** | Firebase Auth + Firestore, ruoli Titolare, Manager, Reception, Housekeeping, Contabilità |
 | **PWA offline-first** | Installabile su desktop e mobile, sincronizzazione automatica, tema chiaro/scuro/sistema |
 | **Fisco & automazioni** | Fatture assistite da AI, tassa di soggiorno, archivio Alloggiati/documenti, fedeltà, tariffe dinamiche, sentiment delle recensioni |
+
+## Screenshot
+
+Dati di esempio dell'ambiente demo.
+
+| Channel Manager iCal & anti-overbooking | Concierge AI & Inbox multilingua |
+|---|---|
+| ![Channel Manager](docs/screenshots/channel-manager.png) | ![Inbox](docs/screenshots/inbox.png) |
+| **Prenotazioni** | **Housekeeping & IoT** |
+| ![Prenotazioni](docs/screenshots/prenotazioni.png) | ![Housekeeping](docs/screenshots/housekeeping.png) |
+| **Portale ospite** | |
+| ![Portale ospite](docs/screenshots/portale-ospite.png) | |
 
 ## Avvio rapido
 
@@ -111,3 +127,7 @@ Per segnalare una vulnerabilità vedi [SECURITY.md](SECURITY.md).
 | `npm run build` | Build di produzione in `dist/` |
 | `npm start` | Avvio in modalità produzione |
 | `npm run typecheck` | Controllo dei tipi TypeScript |
+
+## Licenza
+
+Distribuito con licenza [MIT](LICENSE).
