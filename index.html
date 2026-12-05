@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>B&amp;B Manager Pro</title>
+    <meta name="description" content="Un'applicazione moderna per la gestione completa di un Bed & Breakfast, con dashboard analitica e assistente AI per la comunicazione con gli ospiti." />
+    <meta property="og:title" content="B&B Manager Pro" />
+    <meta property="og:description" content="Gestione completa per Bed &amp; Breakfast con calendario interattivo, analitica avanzata, previsione occupazione e assistente AI." />
+    <meta name="theme-color" content="#4f46e5" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="B&B Pro" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <script>
+      (function () {
+        try {
+          var pref = window.localStorage.getItem('bb_manager_theme_v1') || 'light';
+          var isDark =
+            pref === 'dark' ||
+            (pref === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#0b1120');
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      if (window.tailwind) {
+        window.tailwind.config = {
+          darkMode: 'class',
+        };
+      }
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+            --surface-canvas: #f7f8fa;
+            --surface-card: #ffffff;
+            --surface-elevated: #f8fafc;
+            --surface-sidebar: #0b1120;
+            --border-subtle: rgba(226, 232, 240, 0.9);
+            --accent-primary: #4f46e5;
+        }
+        html.dark {
+            --surface-canvas: #0b1120;
+            --surface-card: #111827;
+            --surface-elevated: #172033;
+            --surface-sidebar: #070c17;
+            --border-subtle: rgba(51, 65, 85, 0.65);
+            --accent-primary: #6366f1;
+        }
+        html {
+            scroll-behavior: smooth;
+        }
+        body {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: var(--surface-canvas);
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+            text-rendering: optimizeLegibility;
+            transition: background-color 200ms ease, color 200ms ease;
+        }
+        h1, h2, h3 {
+            text-wrap: balance;
+        }
+        .font-display {
+            font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+            letter-spacing: -0.02em;
+        }
+        .font-mono {
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+            font-variant-numeric: tabular-nums;
+        }
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Atmospheric subtle studio canvas */
+        .app-canvas-bg {
+            background-color: var(--surface-canvas);
+            background-image: radial-gradient(
+                ellipse 80% 38% at 50% -8%,
+                rgba(79, 70, 229, 0.045),
+                transparent 70%
+            );
+        }
+        html.dark .app-canvas-bg {
+            background-color: #0b1120;
+            background-image: radial-gradient(
+                ellipse 80% 40% at 50% -10%,
+                rgba(99, 102, 241, 0.14),
+                transparent 70%
+            );
+        }
+
+        /* Refined sidebar nocturnal surface */
+        .sidebar-surface {
+            background-color: var(--surface-sidebar);
+            background-image: radial-gradient(
+                circle at 0% 0%,
+                rgba(99, 102, 241, 0.14),
+                transparent 36%
+            );
+        }
+
+        /* Single-elevation tactile surface */
+        .surface-card {
+            background-color: var(--surface-card);
+            border: 1px solid var(--border-subtle);
+            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+            transition: transform 180ms var(--ease-out-expo),
+                        box-shadow 180ms var(--ease-out-expo),
+                        border-color 180ms var(--ease-out-expo),
+                        background-color 200ms ease;
+        }
+        html.dark .surface-card {
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+        }
+        .surface-card-interactive:hover {
+            transform: translateY(-2px);
+            border-color: rgba(203, 213, 225, 0.95);
+            box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.14);
+        }
+        html.dark .surface-card-interactive:hover {
+            border-color: rgba(99, 102, 241, 0.45);
+            box-shadow: 0 14px 32px -12px rgba(0, 0, 0, 0.55);
+        }
+
+        /* Cohesive Nocturnal Dark Theme Semantic Overrides across all screens */
+        html.dark body {
+            color: #f1f5f9;
+        }
+        html.dark .bg-white,
+        html.dark .bg-white\/95,
+        html.dark .bg-white\/90,
+        html.dark .bg-white\/85,
+        html.dark .bg-white\/80,
+        html.dark .bg-white\/60,
+        html.dark .bg-white\/50 {
+            background-color: #111827 !important;
+        }
+        html.dark header.bg-white\/85,
+        html.dark header.bg-white\/90 {
+            background-color: rgba(11, 17, 32, 0.86) !important;
+        }
+        html.dark .bg-slate-50,
+        html.dark .bg-slate-50\/90,
+        html.dark .bg-slate-50\/80,
+        html.dark .bg-slate-50\/70,
+        html.dark .bg-slate-50\/50 {
+            background-color: #172033 !important;
+        }
+        html.dark .bg-slate-100,
+        html.dark .bg-slate-100\/90,
+        html.dark .bg-slate-100\/80,
+        html.dark .bg-slate-100\/70 {
+            background-color: #1e293b !important;
+        }
+        html.dark .bg-slate-200,
+        html.dark .bg-slate-200\/70 {
+            background-color: #334155 !important;
+        }
+        html.dark .hover\:bg-slate-50:hover,
+        html.dark .hover\:bg-slate-50\/80:hover {
+            background-color: #1c273d !important;
+        }
+        html.dark .hover\:bg-slate-100:hover,
+        html.dark .hover\:bg-slate-100\/90:hover {
+            background-color: #243249 !important;
+        }
+        html.dark .hover\:bg-slate-200:hover {
+            background-color: #334155 !important;
+        }
+        html.dark .bg-indigo-50,
+        html.dark .bg-indigo-50\/90,
+        html.dark .bg-indigo-50\/80,
+        html.dark .bg-indigo-50\/70,
+        html.dark .bg-indigo-50\/50,
+        html.dark .bg-indigo-50\/40,
+        html.dark .bg-indigo-50\/\[0\.18\] {
+            background-color: rgba(99, 102, 241, 0.14) !important;
+        }
+        html.dark .hover\:bg-indigo-100:hover {
+            background-color: rgba(99, 102, 241, 0.24) !important;
+        }
+        html.dark .bg-emerald-50,
+        html.dark .bg-emerald-50\/80,
+        html.dark .bg-emerald-50\/60 {
+            background-color: rgba(16, 185, 129, 0.14) !important;
+        }
+        html.dark .bg-amber-50,
+        html.dark .bg-amber-50\/80,
+        html.dark .bg-amber-50\/70 {
+            background-color: rgba(245, 158, 11, 0.14) !important;
+        }
+        html.dark .bg-rose-50,
+        html.dark .bg-rose-50\/80,
+        html.dark .bg-red-50 {
+            background-color: rgba(244, 63, 94, 0.14) !important;
+        }
+        html.dark .bg-sky-50,
+        html.dark .bg-blue-50 {
+            background-color: rgba(56, 189, 248, 0.14) !important;
+        }
+
+        /* Dark Borders */
+        html.dark .border-slate-100,
+        html.dark .border-slate-200,
+        html.dark .border-slate-200\/90,
+        html.dark .border-slate-200\/80,
+        html.dark .border-slate-200\/75,
+        html.dark .border-slate-200\/70,
+        html.dark .border-slate-200\/60,
+        html.dark .border-slate-300 {
+            border-color: rgba(51, 65, 85, 0.72) !important;
+        }
+        html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+        html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+            border-color: rgba(51, 65, 85, 0.58) !important;
+        }
+        html.dark .border-indigo-200,
+        html.dark .border-indigo-200\/80,
+        html.dark .border-indigo-200\/70,
+        html.dark .border-indigo-100 {
+            border-color: rgba(99, 102, 241, 0.35) !important;
+        }
+        html.dark .border-emerald-200,
+        html.dark .border-emerald-200\/80 {
+            border-color: rgba(16, 185, 129, 0.35) !important;
+        }
+        html.dark .border-amber-200,
+        html.dark .border-amber-200\/80 {
+            border-color: rgba(245, 158, 11, 0.35) !important;
+        }
+        html.dark .border-rose-200,
+        html.dark .border-red-200 {
+            border-color: rgba(244, 63, 94, 0.35) !important;
+        }
+
+        /* Dark Typography */
+        html.dark .text-slate-900,
+        html.dark .text-slate-950 {
+            color: #f1f5f9 !important;
+        }
+        html.dark .text-slate-800 {
+            color: #e2e8f0 !important;
+        }
+        html.dark .text-slate-700 {
+            color: #cbd5e1 !important;
+        }
+        html.dark .text-slate-600 {
+            color: #94a3b8 !important;
+        }
+        html.dark .text-slate-500 {
+            color: #94a3b8 !important;
+        }
+        html.dark .hover\:text-slate-900:hover,
+        html.dark .hover\:text-slate-800:hover,
+        html.dark .hover\:text-slate-700:hover {
+            color: #f8fafc !important;
+        }
+        html.dark .text-indigo-700,
+        html.dark .text-indigo-800,
+        html.dark .text-indigo-900 {
+            color: #a5b4fc !important;
+        }
+        html.dark .text-indigo-600 {
+            color: #818cf8 !important;
+        }
+        html.dark .hover\:text-indigo-800:hover,
+        html.dark .hover\:text-indigo-700:hover {
+            color: #c7d2fe !important;
+        }
+        html.dark .text-emerald-700,
+        html.dark .text-emerald-800,
+        html.dark .text-emerald-900 {
+            color: #6ee7b7 !important;
+        }
+        html.dark .text-amber-700,
+        html.dark .text-amber-800,
+        html.dark .text-amber-900,
+        html.dark .text-amber-950 {
+            color: #fcd34d !important;
+        }
+        html.dark .text-rose-700,
+        html.dark .text-rose-800,
+        html.dark .text-red-700 {
+            color: #fda4af !important;
+        }
+
+        /* Dark Form Controls */
+        html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+        html.dark select,
+        html.dark textarea {
+            background-color: #0f172a !important;
+            color: #f1f5f9 !important;
+            border-color: rgba(71, 85, 105, 0.8) !important;
+        }
+        html.dark input::placeholder,
+        html.dark textarea::placeholder {
+            color: #64748b !important;
+        }
+        html.dark kbd {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+            color: #cbd5e1 !important;
+        }
+
+        /* Recharts Dark Readability */
+        html.dark .recharts-cartesian-grid line {
+            stroke: rgba(71, 85, 105, 0.45) !important;
+        }
+        html.dark .recharts-text,
+        html.dark .recharts-legend-item-text {
+            fill: #94a3b8 !important;
+            color: #cbd5e1 !important;
+        }
+        html.dark .recharts-default-tooltip {
+            background-color: #0f172a !important;
+            border-color: #334155 !important;
+            color: #f1f5f9 !important;
+        }
+
+        /* Tactile button press */
+        .btn-tactile {
+            transition: transform 140ms var(--ease-out-expo),
+                        background-color 160ms ease,
+                        border-color 160ms ease,
+                        color 160ms ease,
+                        box-shadow 160ms ease;
+        }
+        .btn-tactile:active:not(:disabled) {
+            transform: scale(0.985);
+        }
+
+        /* Thin unobtrusive scrollbars */
+        ::-webkit-scrollbar {
+            width: 7px;
+            height: 7px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.35);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(100, 116, 139, 0.55);
+        }
+        .sidebar-scroll::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.16);
+        }
+        .sidebar-scroll::-webkit-scrollbar-thumb:hover {
+            background: rgba(148, 163, 184, 0.3);
+        }
+
+        /* Compositor-only animations */
+        @keyframes viewEnter {
+            from {
+                opacity: 0;
+                transform: translateY(6px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        @keyframes modalIn {
+            from {
+                opacity: 0;
+                transform: scale(0.975) translateY(5px);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1) translateY(0);
+            }
+        }
+        @keyframes toastIn {
+            from {
+                opacity: 0;
+                transform: translateY(12px) scale(0.98);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+            }
+        }
+        .animate-view-enter {
+            animation: viewEnter 200ms var(--ease-out-expo) both;
+        }
+        .animate-modal-in {
+            animation: modalIn 170ms var(--ease-out-expo) both;
+        }
+        .animate-toast-in {
+            animation: toastIn 200ms var(--ease-out-expo) both;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            html {
+                scroll-behavior: auto;
+            }
+            .animate-view-enter,
+            .animate-modal-in,
+            .animate-toast-in {
+                animation: none !important;
+            }
+            * {
+                transition-duration: 0.01ms !important;
+            }
+        }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "@google/genai": "https://esm.sh/@google/genai@^1.39.0",
+    "react/": "https://esm.sh/react@^19.2.4/",
+    "react": "https://esm.sh/react@^19.2.4",
+    "recharts": "https://esm.sh/recharts@^3.7.0",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.4/"
+  }
+}
+</script>
+</head>
+<body class="app-canvas-bg text-slate-900 selection:bg-indigo-100 selection:text-indigo-900">
+    <div id="root"></div>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
